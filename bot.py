@@ -19,7 +19,7 @@ OPENAI_API_KEY = os.getenv(
     "SIZNING_OPENAI_API_KALITINGIZ"
 )
 
-ADMIN_ID = 123456789  # Adminning Telegram ID raqami
+ADMIN_ID =  7947862404 # Adminning Telegram ID raqami
 
 # Kalitlar mavjudligini tekshirish
 if not TELEGRAM_TOKEN or TELEGRAM_TOKEN == "SIZNING_TELEGRAM_BOT_TOKENINGIZ":

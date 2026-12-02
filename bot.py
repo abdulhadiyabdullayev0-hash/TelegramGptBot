@@ -81,5 +81,5 @@ def maintenance_mode(message):
         "🔧 Altron vaqtincha texnik xizmatda. Tez orada qaytaman!"
     )
 
-bot.infinity_polling()
+bot.infinity_polling()bot.stop_polling()
 

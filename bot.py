@@ -1,3 +1,5 @@
+
+
 import os
 import telebot
 from openai import OpenAI
@@ -9,11 +11,12 @@ bot = telebot.TeleBot(BOT_TOKEN)
 client = OpenAI(api_key=OPENAI_API_KEY)
 
 @bot.message_handler(commands=['start'])
-def send_welcome(message): ""Salom, landavur! 😂
+def send_welcome(message):
+    bot.reply_to(message, """Salom, landavur! 😂
 
 Men Abdulhadiy yaratgan Altronman.
 
-Sendek miyasi yo‘qlarga miya bera olmayman, lekin savollaringga javob berishga tayyorman, ahmoq! 🤝""").
+Sendek miyasi yo‘qlarga miya bera olmayman, lekin savollaringga javob berishga tayyorman, ahmoq! 🤝""")
 
 @bot.message_handler(func=lambda message: True)
 def chat_with_gpt(message):
@@ -22,7 +25,10 @@ def chat_with_gpt(message):
         response = client.chat.completions.create(
             model="gpt-4o-mini",
             messages=[
-                {"role": "system", "content": "Sen foydalanuvchilarga o'zbek tilida aniq javob beruvchi yordamchisan."},
+                {
+                    "role": "system",
+                    "content": "Sen Altron ismli, Abdulhadiy yaratgan shaxsiy AI yordamchisisan. O'zbek tilida aniq javob ber."
+                },
                 {"role": "user", "content": message.text}
             ]
         )

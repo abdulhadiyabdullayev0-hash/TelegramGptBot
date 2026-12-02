@@ -14,7 +14,7 @@ from cryptography.fernet import Fernet
 # 1. ASOSIY SOZLAMALAR
 # ==================================================
 
-MAIN_BOT_TOKEN = os.getenv("TELEGRAM_TOKEN")
+MAIN_BOT_TOKEN = os.getenv("BOT_TOKEN")
 SHARED_OPENAI_KEY = os.getenv("OPENAI_API_KEY")
 MASTER_KEY = os.getenv("MASTER_KEY")
 
@@ -22,7 +22,7 @@ MODEL = "gpt-4o-mini"
 DB_NAME = "altron.db"
 
 if not MAIN_BOT_TOKEN:
-    raise ValueError("TELEGRAM_TOKEN sozlanmagan!")
+    raise ValueError("BOT_TOKEN sozlanmagan!")
 
 if not MASTER_KEY:
     raise ValueError("MASTER_KEY sozlanmagan!")

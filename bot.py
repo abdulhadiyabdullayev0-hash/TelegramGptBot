@@ -1,6 +1,6 @@
 
-
 import os
+import base64
 import telebot
 from openai import OpenAI
 
@@ -18,7 +18,8 @@ Men Abdulhadiy yaratgan Altronman.
 
 Sendek miyasi yo‘qlarga miya bera olmayman, lekin savollaringga javob berishga tayyorman, ahmoq! 🤝""")
 
-@bot.message_handler(func=lambda message: True)
+# Oddiy matnli xabarlar
+@bot.message_handler(content_types=['text'])
 def chat_with_gpt(message):
     try:
         bot.send_chat_action(message.chat.id, 'typing')
@@ -27,7 +28,7 @@ def chat_with_gpt(message):
             messages=[
                 {
                     "role": "system",
-                    "content": "Sen Altron ismli, Abdulhadiy yaratgan shaxsiy AI yordamchisisan. O'zbek tilida aniq javob ber."
+                    "content": "Sen Altron ismli shaxsiy AI yordamchisisan. O'zbek tilida aniq javob ber."
                 },
                 {"role": "user", "content": message.text}
             ]
@@ -36,4 +37,42 @@ def chat_with_gpt(message):
     except Exception as e:
         bot.reply_to(message, f"Xatolik: {str(e)}")
 
+# Rasmni qabul qilish va tahlil qilish
+@bot.message_handler(content_types=['photo'])
+def analyze_photo(message):
+    try:
+        bot.send_chat_action(message.chat.id, 'typing')
+
+        photo = message.photo[-1]
+        file_info = bot.get_file(photo.file_id)
+        image_data = bot.download_file(file_info.file_path)
+
+        encoded_image = base64.b64encode(image_data).decode('utf-8')
+
+        question = message.caption or "Bu rasmda nima bor? Batafsil tushuntir."
+
+        response = client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": question},
+                        {
+                            "type": "image_url",
+                            "image_url": {
+                                "url": f"data:image/jpeg;base64,{encoded_image}"
+                            }
+                        }
+                    ]
+                }
+            ]
+        )
+
+        bot.reply_to(message, response.choices[0].message.content)
+
+    except Exception as e:
+        bot.reply_to(message, f"Rasmni tahlil qilishda xatolik: {str(e)}")
+
 bot.infinity_polling()
+

@@ -74,5 +74,12 @@ def analyze_photo(message):
     except Exception as e:
         bot.reply_to(message, f"Rasmni tahlil qilishda xatolik: {str(e)}")
 
+bot.infinity_polling()@bot.message_handler(func=lambda message: True)
+def maintenance_mode(message):
+    bot.reply_to(
+        message,
+        "🔧 Altron vaqtincha texnik xizmatda. Tez orada qaytaman!"
+    )
+
 bot.infinity_polling()
 

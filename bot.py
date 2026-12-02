@@ -1,0 +1,30 @@
+import os
+import telebot
+from openai import OpenAI
+
+BOT_TOKEN = os.environ.get("BOT_TOKEN")
+OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY")
+
+bot = telebot.TeleBot(BOT_TOKEN)
+client = OpenAI(api_key=OPENAI_API_KEY)
+
+@bot.message_handler(commands=['start'])
+def send_welcome(message):
+    bot.reply_to(message, "Salom! Men ChatGPT ulangan botman. Savolingizni yozing.")
+
+@bot.message_handler(func=lambda message: True)
+def chat_with_gpt(message):
+    try:
+        bot.send_chat_action(message.chat.id, 'typing')
+        response = client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[
+                {"role": "system", "content": "Sen foydalanuvchilarga o'zbek tilida aniq javob beruvchi yordamchisan."},
+                {"role": "user", "content": message.text}
+            ]
+        )
+        bot.reply_to(message, response.choices[0].message.content)
+    except Exception as e:
+        bot.reply_to(message, f"Xatolik: {str(e)}")
+
+bot.infinity_polling()

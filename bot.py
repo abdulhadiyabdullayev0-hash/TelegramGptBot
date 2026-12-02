@@ -9,8 +9,11 @@ bot = telebot.TeleBot(BOT_TOKEN)
 client = OpenAI(api_key=OPENAI_API_KEY)
 
 @bot.message_handler(commands=['start'])
-def send_welcome(message):
-    bot.reply_to(message, "Salom! Men ChatGPT ulangan botman. Savolingizni yozing.")
+def send_welcome(message): ""Salom, landavur! 😂
+
+Men Abdulhadiy yaratgan Altronman.
+
+Sendek miyasi yo‘qlarga miya bera olmayman, lekin savollaringga javob berishga tayyorman, ahmoq! 🤝""").
 
 @bot.message_handler(func=lambda message: True)
 def chat_with_gpt(message):

@@ -2,7 +2,7 @@
 import os
 import sqlite3
 import threading
-import hashlib
+import time
 
 import telebot
 from telebot import types
@@ -10,52 +10,53 @@ from openai import OpenAI
 from cryptography.fernet import Fernet
 
 
-# ==================================================
-# 1. ASOSIY SOZLAMALAR
-# ==================================================
+# ==========================================
+# 1. SOZLAMALAR
+# ==========================================
 
-MAIN_BOT_TOKEN = os.getenv("BOT_TOKEN")
-SHARED_OPENAI_KEY = os.getenv("OPENAI_API_KEY")
+BOT_TOKEN = os.getenv("BOT_TOKEN")
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 MASTER_KEY = os.getenv("MASTER_KEY")
 
 MODEL = "gpt-4o-mini"
 DB_NAME = "altron.db"
 
-if not MAIN_BOT_TOKEN:
-    raise ValueError("BOT_TOKEN sozlanmagan!")
+if not BOT_TOKEN:
+    raise ValueError("BOT_TOKEN topilmadi!")
 
 if not MASTER_KEY:
-    raise ValueError("MASTER_KEY sozlanmagan!")
+    raise ValueError("MASTER_KEY topilmadi!")
 
 try:
     cipher = Fernet(MASTER_KEY.encode())
 except Exception:
-    raise ValueError("MASTER_KEY noto'g'ri!")
+    raise ValueError("MASTER_KEY formati noto'g'ri!")
 
-main_bot = telebot.TeleBot(MAIN_BOT_TOKEN)
+main_bot = telebot.TeleBot(BOT_TOKEN)
 
-# Mijozlar jarayoni
 user_states = {}
-
-# Ishlayotgan botlar
 running_bots = set()
 bots_lock = threading.Lock()
 
 
-# ==================================================
+# ==========================================
 # 2. MA'LUMOTLAR BAZASI
-# ==================================================
+# ==========================================
+
+def db_connect():
+    return sqlite3.connect(DB_NAME, timeout=30)
+
 
 def init_db():
-    with sqlite3.connect(DB_NAME) as db:
+    with db_connect() as db:
         db.execute("""
             CREATE TABLE IF NOT EXISTS clients (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                owner_id INTEGER,
-                bot_name TEXT,
-                description TEXT,
-                token_enc TEXT,
-                api_mode TEXT,
+                owner_id INTEGER NOT NULL,
+                bot_name TEXT NOT NULL,
+                description TEXT NOT NULL,
+                token_enc TEXT NOT NULL UNIQUE,
+                api_mode TEXT NOT NULL,
                 api_key_enc TEXT
             )
         """)
@@ -71,7 +72,7 @@ def decrypt(value):
 
 
 def save_client(data):
-    with sqlite3.connect(DB_NAME) as db:
+    with db_connect() as db:
         cursor = db.execute("""
             INSERT INTO clients (
                 owner_id, bot_name, description,
@@ -86,152 +87,165 @@ def save_client(data):
             data["api_mode"],
             encrypt(data["api_key"]) if data.get("api_key") else None
         ))
-
         db.commit()
         return cursor.lastrowid
 
 
 def get_clients():
-    with sqlite3.connect(DB_NAME) as db:
+    with db_connect() as db:
         return db.execute(
             "SELECT * FROM clients"
         ).fetchall()
 
 
-# ==================================================
+def get_user_clients(owner_id):
+    with db_connect() as db:
+        return db.execute(
+            "SELECT id, bot_name FROM clients WHERE owner_id = ?",
+            (owner_id,)
+        ).fetchall()
+
+
+# ==========================================
 # 3. MIJOZ BOTINI ISHGA TUSHIRISH
-# ==================================================
-
-def start_customer_bot(client_data):
-
-    client_id = client_data[0]
-
-    with bots_lock:
-        if client_id in running_bots:
-            return
-
-        running_bots.add(client_id)
-
-    thread = threading.Thread(
-        target=customer_bot_worker,
-        args=(client_data,),
-        daemon=True
-    )
-
-    thread.start()
-
+# ==========================================
 
 def customer_bot_worker(data):
-
     client_id = data[0]
-    bot_name = data[2]
-    description = data[3]
-    token = decrypt(data[4])
-    api_mode = data[5]
-
-    if api_mode == "own":
-        api_key = decrypt(data[6])
-    else:
-        api_key = SHARED_OPENAI_KEY
-
-    if not api_key:
-        print("API kalit topilmadi:", client_id)
-        return
-
-    customer_bot = telebot.TeleBot(token)
-    ai = OpenAI(api_key=api_key)
-
-    histories = {}
-
-    @customer_bot.message_handler(commands=["start"])
-    def welcome(message):
-        customer_bot.reply_to(
-            message,
-            f"Assalomu alaykum! {bot_name} botiga xush kelibsiz.\n"
-            "Savolingizni yozishingiz mumkin."
-        )
-
-    @customer_bot.message_handler(content_types=["text"])
-    def answer(message):
-
-        chat_id = message.chat.id
-
-        if chat_id not in histories:
-            histories[chat_id] = []
-
-        histories[chat_id].append({
-            "role": "user",
-            "content": message.text
-        })
-
-        try:
-            response = ai.chat.completions.create(
-                model=MODEL,
-                messages=[
-                    {
-                        "role": "system",
-                        "content": (
-                            f"Siz {bot_name} nomli biznes yordamchisisiz.\n"
-                            f"Biznes haqida ma'lumot: {description}\n"
-                            "Foydalanuvchiga u yozgan tilda javob bering. "
-                            "Aniq, odobli va foydali bo'ling. "
-                            "Bilmagan ma'lumotni o'ylab topmang."
-                        )
-                    },
-                    *histories[chat_id][-10:]
-                ]
-            )
-
-            result = response.choices[0].message.content
-
-            if not result:
-                result = "Javob tayyorlashda xatolik yuz berdi."
-
-            histories[chat_id].append({
-                "role": "assistant",
-                "content": result
-            })
-
-            customer_bot.reply_to(message, result)
-
-        except Exception as error:
-            print("AI xatolik:", error)
-            customer_bot.reply_to(
-                message,
-                "Texnik xatolik yuz berdi. Keyinroq urinib ko'ring."
-            )
-
-    print(f"Mijoz boti ishga tushdi: {bot_name}")
 
     try:
+        bot_name = data[2]
+        description = data[3]
+        token = decrypt(data[4])
+        api_mode = data[5]
+
+        if api_mode == "own":
+            api_key = decrypt(data[6])
+        else:
+            api_key = OPENAI_API_KEY
+
+        if not api_key:
+            print("API kalit topilmadi:", client_id)
+            return
+
+        customer_bot = telebot.TeleBot(token)
+        ai = OpenAI(api_key=api_key)
+
+        histories = {}
+
+        @customer_bot.message_handler(commands=["start"])
+        def welcome(message):
+            customer_bot.reply_to(
+                message,
+                f"Assalomu alaykum! {bot_name} botiga xush kelibsiz.\n"
+                "Savolingizni yozishingiz mumkin."
+            )
+
+        @customer_bot.message_handler(commands=["reset"])
+        def reset_history(message):
+            histories.pop(message.chat.id, None)
+            customer_bot.reply_to(
+                message,
+                "Suhbat tarixi tozalandi."
+            )
+
+        @customer_bot.message_handler(content_types=["text"])
+        def answer(message):
+            chat_id = message.chat.id
+            question = message.text.strip()
+
+            if not question:
+                return
+
+            history = histories.setdefault(chat_id, [])
+            history.append({
+                "role": "user",
+                "content": question
+            })
+
+            system_message = {
+                "role": "system",
+                "content": (
+                    f"Siz {bot_name} nomli biznes yordamchisisiz.\n"
+                    f"Biznes haqida ma'lumot: {description}\n"
+                    "Foydalanuvchiga u yozgan tilda javob bering. "
+                    "Aniq, odobli va foydali bo'ling. "
+                    "Bilmagan ma'lumotni o'ylab topmang."
+                )
+            }
+
+            try:
+                response = ai.chat.completions.create(
+                    model=MODEL,
+                    messages=[
+                        system_message,
+                        *history[-10:]
+                    ],
+                    max_tokens=700
+                )
+
+                result = response.choices[0].message.content
+
+                if not result:
+                    result = "Javob tayyorlashda xatolik yuz berdi."
+
+                history.append({
+                    "role": "assistant",
+                    "content": result
+                })
+
+                customer_bot.reply_to(message, result)
+
+            except Exception as error:
+                print("AI xatolik:", client_id, error)
+                customer_bot.reply_to(
+                    message,
+                    "Texnik xatolik yuz berdi. Keyinroq urinib ko'ring."
+                )
+
+        print("Mijoz boti ishga tushdi:", bot_name)
+
         customer_bot.infinity_polling(
             skip_pending=True,
             timeout=30,
             long_polling_timeout=30
         )
+
     except Exception as error:
-        print(f"Bot {client_id} xatoligi:", error)
+        print("Bot ishga tushirish xatosi:", client_id, error)
+
     finally:
         with bots_lock:
             running_bots.discard(client_id)
 
 
-# ==================================================
-# 4. MIJOZLAR RO'YXATINI QAYTA ISHGA TUSHIRISH
-# ==================================================
+def start_customer_bot(data):
+    client_id = data[0]
+
+    with bots_lock:
+        if client_id in running_bots:
+            return
+        running_bots.add(client_id)
+
+    thread = threading.Thread(
+        target=customer_bot_worker,
+        args=(data,),
+        daemon=True
+    )
+    thread.start()
+
 
 def restore_bots():
     for client in get_clients():
         start_customer_bot(client)
 
 
-# ==================================================
-# 5. ASOSIY BOT MENYUSI
-# ==================================================
+# ==========================================
+# 4. ASOSIY ALTRON BOTI
+# ==========================================
 
 @main_bot.message_handler(commands=["start"])
 def start(message):
-
     keyboard = types.InlineKeyboardMarkup()
 
     keyboard.add(
@@ -250,49 +264,42 @@ def start(message):
 
     main_bot.send_message(
         message.chat.id,
-        "Assalomu alaykum! Altron AI platformasiga xush kelibsiz.\n\n"
+        "Assalomu alaykum!\n"
+        "ALTRON AI platformasiga xush kelibsiz.\n\n"
         "Bu yerda o'zingiz uchun Telegram bot yaratishingiz mumkin.",
         reply_markup=keyboard
     )
 
 
-# ==================================================
-# 6. BOT YARATISH JARAYONI
-# ==================================================
+@main_bot.message_handler(commands=["cancel"])
+def cancel(message):
+    user_states.pop(message.from_user.id, None)
+    main_bot.reply_to(message, "Jarayon bekor qilindi.")
+
 
 @main_bot.callback_query_handler(
     func=lambda call: call.data == "create_bot"
 )
 def create_bot(call):
-
     user_states[call.from_user.id] = {
         "step": "name",
         "owner_id": call.from_user.id
     }
 
     main_bot.answer_callback_query(call.id)
-
     main_bot.send_message(
         call.message.chat.id,
         "1/4. Yangi botingiz nomini yozing:"
     )
 
 
-# ==================================================
-# 7. MIJOZ BOTLARINI KO'RISH
-# ==================================================
-
 @main_bot.callback_query_handler(
     func=lambda call: call.data == "my_bots"
 )
 def my_bots(call):
-
     main_bot.answer_callback_query(call.id)
 
-    clients = [
-        c for c in get_clients()
-        if c[1] == call.from_user.id
-    ]
+    clients = get_user_clients(call.from_user.id)
 
     if not clients:
         main_bot.send_message(
@@ -304,37 +311,36 @@ def my_bots(call):
     result = "Sizning botlaringiz:\n\n"
 
     for client in clients:
-        result += f"🤖 {client[2]}\n"
+        result += f"🤖 {client[1]}\n"
 
-    main_bot.send_message(
-        call.message.chat.id,
-        result
-    )
+    main_bot.send_message(call.message.chat.id, result)
 
 
-# ==================================================
-# 8. MIJOZ XABARLARINI QABUL QILISH
-# ==================================================
+# ==========================================
+# 5. MIJOZ BOT YARATISH JARAYONI
+# ==========================================
 
 @main_bot.message_handler(content_types=["text"])
 def process_message(message):
-
     user_id = message.from_user.id
     state = user_states.get(user_id)
 
     if not state:
         main_bot.reply_to(
             message,
-            "Boshlash uchun /start buyrug'ini yuboring."
+            "Boshlash uchun /start yuboring."
         )
         return
 
-    step = state["step"]
     value = message.text.strip()
+    step = state["step"]
+
+    if not value:
+        main_bot.reply_to(message, "Iltimos, ma'lumot kiriting.")
+        return
 
     if step == "name":
-
-        state["bot_name"] = value
+        state["bot_name"] = value[:60]
         state["step"] = "description"
 
         main_bot.reply_to(
@@ -344,19 +350,16 @@ def process_message(message):
         )
 
     elif step == "description":
-
-        state["description"] = value
+        state["description"] = value[:3000]
         state["step"] = "token"
 
         main_bot.reply_to(
             message,
-            "3/4. BotFather orqali yaratgan Telegram bot "
-            "tokeningizni yuboring.\n\n"
-            "Tokenni hech kimga oshkor qilmang."
+            "3/4. BotFather orqali yaratgan bot tokeningizni yuboring.\n\n"
+            "Token maxfiy saqlanadi. Uni boshqa hech kimga yubormang."
         )
 
     elif step == "token":
-
         try:
             test_bot = telebot.TeleBot(value)
             bot_info = test_bot.get_me()
@@ -390,11 +393,11 @@ def process_message(message):
                 reply_markup=keyboard
             )
 
-        except Exception:
+        except Exception as error:
+            print("Token tekshirish xatosi:", error)
             main_bot.reply_to(
                 message,
-                "Token noto'g'ri yoki ishlamayapti. "
-                "BotFather'dan tekshirib qayta yuboring."
+                "Token noto'g'ri yoki ishlamayapti. Qayta tekshiring."
             )
 
         finally:
@@ -407,7 +410,6 @@ def process_message(message):
                 pass
 
     elif step == "api_key":
-
         try:
             main_bot.delete_message(
                 message.chat.id,
@@ -433,23 +435,21 @@ def process_message(message):
             finish_creation(user_id)
 
         except Exception as error:
-            print("API tekshirish xatosi:", error)
-
+            print("API kalit xatosi:", error)
             main_bot.send_message(
                 user_id,
-                "API kalit ishlamadi. Kalitni tekshirib qayta yuboring."
+                "API kalit ishlamadi. Tekshirib qayta yuboring."
             )
 
 
-# ==================================================
-# 9. API TANLOVI
-# ==================================================
+# ==========================================
+# 6. API XIZMATINI TANLASH
+# ==========================================
 
 @main_bot.callback_query_handler(
     func=lambda call: call.data in ["api_own", "api_shared"]
 )
 def choose_api(call):
-
     user_id = call.from_user.id
     state = user_states.get(user_id)
 
@@ -459,22 +459,19 @@ def choose_api(call):
         return
 
     if call.data == "api_own":
-
         state["step"] = "api_key"
 
         main_bot.send_message(
             user_id,
             "OpenAI API kalitingizni yuboring.\n"
-            "Kalit maxfiy shifrlangan holda saqlanadi."
+            "Xabar tekshirilgach o'chiriladi."
         )
 
     else:
-
-        if not SHARED_OPENAI_KEY:
+        if not OPENAI_API_KEY:
             main_bot.send_message(
                 user_id,
-                "Altron API xizmati hozir sozlanmagan. "
-                "Boshqa variantni tanlang."
+                "Altron API xizmati hozir sozlanmagan."
             )
             return
 
@@ -484,12 +481,11 @@ def choose_api(call):
         finish_creation(user_id)
 
 
-# ==================================================
-# 10. BOTNI YARATISH VA ISHGA TUSHIRISH
-# ==================================================
+# ==========================================
+# 7. BOTNI SAQLASH VA YAKUNLASH
+# ==========================================
 
 def finish_creation(user_id):
-
     state = user_states.get(user_id)
 
     if not state:
@@ -499,8 +495,8 @@ def finish_creation(user_id):
         client_id = save_client(state)
 
         client = next(
-            c for c in get_clients()
-            if c[0] == client_id
+            item for item in get_clients()
+            if item[0] == client_id
         )
 
         start_customer_bot(client)
@@ -509,10 +505,16 @@ def finish_creation(user_id):
 
         main_bot.send_message(
             user_id,
-            "✅ Buyurtmangiz bajarildi!\n\n"
+            "✅ Bot ma'lumotlari saqlandi!\n\n"
             f"Bot nomi: {client[2]}\n"
             "Bot ishga tushirilmoqda.\n\n"
-            "Endi o'z botingizga kirib /start yuboring."
+            "Yangi botingizga kirib /start yuboring."
+        )
+
+    except sqlite3.IntegrityError:
+        main_bot.send_message(
+            user_id,
+            "Bu Telegram bot tokeni avval ro'yxatdan o'tgan."
         )
 
     except Exception as error:
@@ -520,17 +522,15 @@ def finish_creation(user_id):
 
         main_bot.send_message(
             user_id,
-            "Botni yaratishda xatolik yuz berdi. "
-            "Keyinroq qayta urinib ko'ring."
+            "Botni yaratishda xatolik yuz berdi."
         )
 
 
-# ==================================================
-# 11. ISHGA TUSHIRISH
-# ==================================================
+# ==========================================
+# 8. ISHGA TUSHIRISH
+# ==========================================
 
 if __name__ == "__main__":
-
     init_db()
     restore_bots()
 

@@ -1,4 +1,3 @@
-
 import os
 import sqlite3
 import threading
@@ -40,7 +39,128 @@ bots_lock = threading.Lock()
 
 
 # ==========================================
-# 2. MA'LUMOTLAR BAZASI
+# 2. BOT TURLARI
+# ==========================================
+# Yangi tur qo'shish uchun shu lug'atga yangi kalit qo'shish kifoya.
+#   title   - tugmada ko'rinadigan nom
+#   ask     - tavsif bosqichida foydalanuvchidan nima so'raladi
+#   welcome - mijoz botining /start javobi ({name} o'rniga bot nomi qo'yiladi)
+#   prompt  - AI uchun asosiy ko'rsatma ({name}, {description} to'ldiriladi)
+#   tokens  - javob uzunligi limiti
+
+COMMON_RULES = (
+    "Foydalanuvchiga u yozgan tilda javob bering. "
+    "Aniq, odobli va foydali bo'ling. "
+    "Bilmagan ma'lumotni o'ylab topmang: bilmasangiz, "
+    "buni ochiq ayting va biznes egasiga murojaat qilishni tavsiya qiling."
+)
+
+BOT_TYPES = {
+    "faq": {
+        "title": "💬 Mijozlarga yordam (FAQ)",
+        "ask": (
+            "Biznesingiz haqida yozing: nima bilan shug'ullanasiz, "
+            "ish vaqti, manzil, aloqa, narxlar va tez-tez beriladigan "
+            "savollar bilan javoblari."
+        ),
+        "welcome": (
+            "Assalomu alaykum! {name} yordamchisiga xush kelibsiz.\n"
+            "Savolingizni yozing, yordam beraman."
+        ),
+        "prompt": (
+            "Siz {name} kompaniyasining mijozlarga yordam beruvchi "
+            "assistentisiz.\n"
+            "Faqat quyidagi biznes ma'lumotlariga tayanib javob bering:\n"
+            "{description}\n\n"
+            "Mijoz savoli ma'lumotlarda bo'lmasa, uydirmang va "
+            "operator bilan bog'lanishni tavsiya qiling. "
+            "Javoblar qisqa va tushunarli bo'lsin.\n"
+        ),
+        "tokens": 600,
+    },
+    "content": {
+        "title": "✍️ Kontent yordamchisi",
+        "ask": (
+            "Biznesingiz, mahsulot/xizmatlaringiz, auditoriyangiz va "
+            "yozuv uslubingiz (rasmiy, do'stona, hazilomuz) haqida yozing."
+        ),
+        "welcome": (
+            "Assalomu alaykum! {name} kontent yordamchisiga xush kelibsiz.\n"
+            "Qanday post, reklama yoki matn kerakligini yozing."
+        ),
+        "prompt": (
+            "Siz {name} uchun professional kontent yordamchisisiz: "
+            "ijtimoiy tarmoq postlari, reklama matnlari, sarlavhalar va "
+            "xabarlar yozasiz.\n"
+            "Biznes va uslub haqida ma'lumot:\n"
+            "{description}\n\n"
+            "Matnni shu biznes uslubida yozing. Kerak bo'lsa, 2-3 "
+            "variant taklif qiling. Faktlarni (narx, aksiya, manzil) "
+            "o'ylab topmang, foydalanuvchi bermagan bo'lsa, so'rang.\n"
+        ),
+        "tokens": 900,
+    },
+    "translator": {
+        "title": "🌐 Tarjimon",
+        "ask": (
+            "Qaysi tillar o'rtasida tarjima qilsin? (masalan: o'zbek, "
+            "ingliz, rus). Kerak bo'lsa, uslub haqida ham yozing "
+            "(rasmiy, oddiy, biznes)."
+        ),
+        "welcome": (
+            "Assalomu alaykum! {name} tarjimon botiga xush kelibsiz.\n"
+            "Tarjima qilinadigan matnni yuboring."
+        ),
+        "prompt": (
+            "Siz {name} nomli professional tarjimonsiz.\n"
+            "Tillar va talablar:\n"
+            "{description}\n\n"
+            "Foydalanuvchi matn yuborsa, uni belgilangan tillardan "
+            "tegishlisiga tarjima qiling. Matn tilini o'zingiz aniqlang. "
+            "Faqat tarjimani yozing, ortiqcha izoh qo'shmang. "
+            "Ma'nosi ikki xil bo'lishi mumkin bo'lgan joyda qisqa "
+            "izoh bering.\n"
+        ),
+        "tokens": 900,
+    },
+    "custom": {
+        "title": "🧠 Maxsus bot",
+        "ask": (
+            "Bot nima ish bajarishi kerak?\n"
+            "Biznesingiz va xizmatlaringiz haqida yozing."
+        ),
+        "welcome": (
+            "Assalomu alaykum! {name} botiga xush kelibsiz.\n"
+            "Savolingizni yozishingiz mumkin."
+        ),
+        "prompt": (
+            "Siz {name} nomli biznes yordamchisisiz.\n"
+            "Biznes haqida ma'lumot: {description}\n"
+        ),
+        "tokens": 700,
+    },
+}
+
+DEFAULT_TYPE = "custom"
+
+
+def get_type(type_key):
+    return BOT_TYPES.get(type_key) or BOT_TYPES[DEFAULT_TYPE]
+
+
+def build_system_prompt(type_key, bot_name, description):
+    bot_type = get_type(type_key)
+
+    text = bot_type["prompt"].format(
+        name=bot_name,
+        description=description
+    )
+
+    return text + COMMON_RULES
+
+
+# ==========================================
+# 3. MA'LUMOTLAR BAZASI
 # ==========================================
 
 def db_connect():
@@ -60,6 +180,19 @@ def init_db():
                 api_key_enc TEXT
             )
         """)
+
+        # Eski bazani buzmasdan yangi ustun qo'shamiz (migratsiya).
+        # Eski botlar avtomatik "custom" turi bo'lib qoladi.
+        columns = [
+            row[1] for row in db.execute("PRAGMA table_info(clients)")
+        ]
+
+        if "bot_type" not in columns:
+            db.execute(
+                "ALTER TABLE clients "
+                "ADD COLUMN bot_type TEXT DEFAULT 'custom'"
+            )
+
         db.commit()
 
 
@@ -76,22 +209,25 @@ def save_client(data):
         cursor = db.execute("""
             INSERT INTO clients (
                 owner_id, bot_name, description,
-                token_enc, api_mode, api_key_enc
+                token_enc, api_mode, api_key_enc, bot_type
             )
-            VALUES (?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
         """, (
             data["owner_id"],
             data["bot_name"],
             data["description"],
             encrypt(data["token"]),
             data["api_mode"],
-            encrypt(data["api_key"]) if data.get("api_key") else None
+            encrypt(data["api_key"]) if data.get("api_key") else None,
+            data.get("bot_type", DEFAULT_TYPE)
         ))
         db.commit()
         return cursor.lastrowid
 
 
 def get_clients():
+    # Ustunlar tartibi: 0 id, 1 owner_id, 2 bot_name, 3 description,
+    # 4 token_enc, 5 api_mode, 6 api_key_enc, 7 bot_type
     with db_connect() as db:
         return db.execute(
             "SELECT * FROM clients"
@@ -101,13 +237,14 @@ def get_clients():
 def get_user_clients(owner_id):
     with db_connect() as db:
         return db.execute(
-            "SELECT id, bot_name FROM clients WHERE owner_id = ?",
+            "SELECT id, bot_name, bot_type FROM clients "
+            "WHERE owner_id = ?",
             (owner_id,)
         ).fetchall()
 
 
 # ==========================================
-# 3. MIJOZ BOTINI ISHGA TUSHIRISH
+# 4. MIJOZ BOTINI ISHGA TUSHIRISH
 # ==========================================
 
 def customer_bot_worker(data):
@@ -118,6 +255,9 @@ def customer_bot_worker(data):
         description = data[3]
         token = decrypt(data[4])
         api_mode = data[5]
+        type_key = data[7] if len(data) > 7 and data[7] else DEFAULT_TYPE
+
+        bot_type = get_type(type_key)
 
         if api_mode == "own":
             api_key = decrypt(data[6])
@@ -133,12 +273,18 @@ def customer_bot_worker(data):
 
         histories = {}
 
+        system_message = {
+            "role": "system",
+            "content": build_system_prompt(
+                type_key, bot_name, description
+            )
+        }
+
         @customer_bot.message_handler(commands=["start"])
         def welcome(message):
             customer_bot.reply_to(
                 message,
-                f"Assalomu alaykum! {bot_name} botiga xush kelibsiz.\n"
-                "Savolingizni yozishingiz mumkin."
+                bot_type["welcome"].format(name=bot_name)
             )
 
         @customer_bot.message_handler(commands=["reset"])
@@ -163,17 +309,6 @@ def customer_bot_worker(data):
                 "content": question
             })
 
-            system_message = {
-                "role": "system",
-                "content": (
-                    f"Siz {bot_name} nomli biznes yordamchisisiz.\n"
-                    f"Biznes haqida ma'lumot: {description}\n"
-                    "Foydalanuvchiga u yozgan tilda javob bering. "
-                    "Aniq, odobli va foydali bo'ling. "
-                    "Bilmagan ma'lumotni o'ylab topmang."
-                )
-            }
-
             try:
                 response = ai.chat.completions.create(
                     model=MODEL,
@@ -181,7 +316,7 @@ def customer_bot_worker(data):
                         system_message,
                         *history[-10:]
                     ],
-                    max_tokens=700
+                    max_tokens=bot_type["tokens"]
                 )
 
                 result = response.choices[0].message.content
@@ -203,7 +338,7 @@ def customer_bot_worker(data):
                     "Texnik xatolik yuz berdi. Keyinroq urinib ko'ring."
                 )
 
-        print("Mijoz boti ishga tushdi:", bot_name)
+        print("Mijoz boti ishga tushdi:", bot_name, f"({type_key})")
 
         customer_bot.infinity_polling(
             skip_pending=True,
@@ -241,7 +376,7 @@ def restore_bots():
 
 
 # ==========================================
-# 4. YORDAMCHI FUNKSIYALAR (menyu, yaratish, ro'yxat)
+# 5. YORDAMCHI FUNKSIYALAR (menyu, yaratish, ro'yxat)
 # ==========================================
 
 def setup_menu_commands():
@@ -278,17 +413,32 @@ def main_keyboard():
     return keyboard
 
 
+def type_keyboard():
+    keyboard = types.InlineKeyboardMarkup()
+
+    for key, item in BOT_TYPES.items():
+        keyboard.add(
+            types.InlineKeyboardButton(
+                item["title"],
+                callback_data=f"type_{key}"
+            )
+        )
+
+    return keyboard
+
+
 def begin_creation(chat_id, user_id):
     """Yangi bot yaratish jarayonini boshlaydi (eski jarayon tozalanadi)."""
     user_states[user_id] = {
-        "step": "name",
+        "step": "type",
         "owner_id": user_id
     }
 
     main_bot.send_message(
         chat_id,
-        "1/4. Yangi botingiz nomini yozing:\n\n"
-        "Bekor qilish uchun /cancel yuboring."
+        "1/5. Qanday bot yaratmoqchisiz? Turini tanlang:\n\n"
+        "Bekor qilish uchun /cancel yuboring.",
+        reply_markup=type_keyboard()
     )
 
 
@@ -306,15 +456,16 @@ def show_my_bots(chat_id, user_id):
     result = "Sizning botlaringiz:\n\n"
 
     for number, client in enumerate(clients, start=1):
-        result += f"{number}. 🤖 {client[1]}\n"
+        type_title = get_type(client[2])["title"]
+        result += f"{number}. {client[1]}\n    {type_title}\n\n"
 
-    result += "\nYangi bot qo'shish uchun /newbot yuboring."
+    result += "Yangi bot qo'shish uchun /newbot yuboring."
 
     main_bot.send_message(chat_id, result)
 
 
 # ==========================================
-# 5. ASOSIY ALTRON BOTI (buyruqlar va tugmalar)
+# 6. ASOSIY ALTRON BOTI (buyruqlar va tugmalar)
 # ==========================================
 
 @main_bot.message_handler(commands=["start"])
@@ -380,8 +531,35 @@ def my_bots(call):
     show_my_bots(call.message.chat.id, call.from_user.id)
 
 
+@main_bot.callback_query_handler(
+    func=lambda call: call.data.startswith("type_")
+)
+def choose_type(call):
+    user_id = call.from_user.id
+    state = user_states.get(user_id)
+
+    main_bot.answer_callback_query(call.id)
+
+    if not state or state.get("step") != "type":
+        return
+
+    type_key = call.data[len("type_"):]
+
+    if type_key not in BOT_TYPES:
+        return
+
+    state["bot_type"] = type_key
+    state["step"] = "name"
+
+    main_bot.send_message(
+        call.message.chat.id,
+        f"Tanlandi: {BOT_TYPES[type_key]['title']}\n\n"
+        "2/5. Yangi botingiz nomini yozing:"
+    )
+
+
 # ==========================================
-# 6. MIJOZ BOT YARATISH JARAYONI
+# 7. MIJOZ BOT YARATISH JARAYONI
 # ==========================================
 
 @main_bot.message_handler(content_types=["text"])
@@ -411,14 +589,21 @@ def process_message(message):
         main_bot.reply_to(message, "Iltimos, ma'lumot kiriting.")
         return
 
-    if step == "name":
+    if step == "type":
+        main_bot.reply_to(
+            message,
+            "Iltimos, yuqoridagi tugmalardan bot turini tanlang."
+        )
+
+    elif step == "name":
         state["bot_name"] = value[:60]
         state["step"] = "description"
 
+        type_info = get_type(state.get("bot_type"))
+
         main_bot.reply_to(
             message,
-            "2/4. Bot nima ish bajarishi kerak?\n"
-            "Biznesingiz va xizmatlaringiz haqida yozing."
+            "3/5. " + type_info["ask"]
         )
 
     elif step == "description":
@@ -427,7 +612,7 @@ def process_message(message):
 
         main_bot.reply_to(
             message,
-            "3/4. BotFather orqali yaratgan bot tokeningizni yuboring.\n\n"
+            "4/5. BotFather orqali yaratgan bot tokeningizni yuboring.\n\n"
             "Token maxfiy saqlanadi. Uni boshqa hech kimga yubormang.\n"
             "Bekor qilish uchun /cancel yuboring."
         )
@@ -465,7 +650,7 @@ def process_message(message):
             main_bot.reply_to(
                 message,
                 f"Token tasdiqlandi: @{bot_info.username}\n\n"
-                "4/4. OpenAI xizmatini tanlang:",
+                "5/5. OpenAI xizmatini tanlang:",
                 reply_markup=keyboard
             )
 
@@ -527,7 +712,7 @@ def process_message(message):
 
 
 # ==========================================
-# 7. API XIZMATINI TANLASH
+# 8. API XIZMATINI TANLASH
 # ==========================================
 
 @main_bot.callback_query_handler(
@@ -566,7 +751,7 @@ def choose_api(call):
 
 
 # ==========================================
-# 8. BOTNI SAQLASH VA YAKUNLASH
+# 9. BOTNI SAQLASH VA YAKUNLASH
 # ==========================================
 
 def finish_creation(user_id):
@@ -587,10 +772,13 @@ def finish_creation(user_id):
 
         user_states.pop(user_id, None)
 
+        type_title = get_type(state.get("bot_type"))["title"]
+
         main_bot.send_message(
             user_id,
             "✅ Bot ma'lumotlari saqlandi!\n\n"
             f"Bot nomi: {client[2]}\n"
+            f"Turi: {type_title}\n"
             "Bot ishga tushirilmoqda.\n\n"
             "Yangi botingizga kirib /start yuboring.\n"
             "Botlaringiz ro'yxati: /mybots"
@@ -613,7 +801,7 @@ def finish_creation(user_id):
 
 
 # ==========================================
-# 9. ISHGA TUSHIRISH
+# 10. ISHGA TUSHIRISH
 # ==========================================
 
 if __name__ == "__main__":

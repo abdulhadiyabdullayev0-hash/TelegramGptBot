@@ -1,0 +1,1 @@
+LOGO_PATH = os.path.join(BASE_DIR, "logo.jpg")

@@ -1,1 +1,1 @@
-worker: python bot_v5.py
+worker: python bot_v5_managed.py

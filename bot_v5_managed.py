@@ -234,8 +234,10 @@ BOT_TYPES = {
             "savollar bilan javoblari."
         ),
         "welcome": (
-            "Assalomu alaykum! {name} yordamchisiga xush kelibsiz.\n"
-            "Savolingizni yozing, yordam beraman."
+            "Assalomu alaykum! 👋\n"
+            "{name} yordamchisiga xush kelibsiz.\n\n"
+            "Savolingizni bemalol yozing — ish vaqti, narxlar, manzil "
+            "yoki xizmatlar haqida bir necha soniyada javob beraman."
         ),
         "prompt": (
             "Siz {name} kompaniyasining mijozlarga yordam beruvchi "
@@ -256,8 +258,9 @@ BOT_TYPES = {
             "Biznesingiz va xizmatlaringiz haqida yozing."
         ),
         "welcome": (
-            "Assalomu alaykum! {name} botiga xush kelibsiz.\n"
-            "Savolingizni yozishingiz mumkin."
+            "Assalomu alaykum! 👋\n"
+            "{name} botiga xush kelibsiz.\n\n"
+            "Savolingizni yozing — bir necha soniyada javob beraman."
         ),
         "prompt": (
             "Siz {name} nomli biznes yordamchisisiz.\n"
@@ -927,7 +930,7 @@ def setup_menu_commands():
 def main_keyboard():
     keyboard = types.InlineKeyboardMarkup()
     keyboard.add(types.InlineKeyboardButton(
-        "🤖 O'z botimni yaratish", callback_data="create_bot"
+        "🚀 Botimni yaratish — bepul sinov", callback_data="create_bot"
     ))
     keyboard.add(types.InlineKeyboardButton(
         "📋 Mening botlarim", callback_data="my_bots"
@@ -967,8 +970,10 @@ def begin_creation(chat_id, user_id):
     user_states[user_id] = {"step": "type", "owner_id": user_id}
     main_bot.send_message(
         chat_id,
-        "1/4. Qanday bot yaratmoqchisiz? Turini tanlang:\n\n"
-        "Bekor qilish uchun /cancel yuboring.",
+        "🚀 **1/4 · Biznesingiz turi**\n\n"
+        "Qaysi turdagi bot kerak? Tanlovingizga qarab tayyor matn va "
+        "sozlamalar beraman — keyin faqat o'zingiznikini yozasiz.\n\n"
+        "Bekor qilish: /cancel",
         reply_markup=type_keyboard()
     )
 
@@ -978,15 +983,16 @@ def show_my_bots(chat_id, user_id):
     if not clients:
         main_bot.send_message(
             chat_id,
-            "Sizda hali yaratilgan botlar yo'q.\n"
-            "Yangi bot yaratish uchun /newbot yuboring."
+            "Hozircha botlaringiz yo'q.\n\n"
+            "Birinchisini 5 daqiqada yaratamiz — /newbot yuboring.",
+            reply_markup=main_keyboard()
         )
         return
-    result = "Sizning botlaringiz:\n\n"
+    result = "📋 **Mening botlarim**\n\n"
     for number, client in enumerate(clients, start=1):
         type_title = get_type(client[2])["title"]
-        result += f"{number}. {client[1]}\n    {type_title}\n\n"
-    result += "Yangi bot qo'shish uchun /newbot yuboring."
+        result += f"{number}. **{client[1]}**\n{type_title}\n\n"
+    result += "Yangi bot qo'shish: /newbot"
     main_bot.send_message(chat_id, result)
 
 
@@ -999,9 +1005,12 @@ def start(message):
     user_states.pop(message.from_user.id, None)
     main_bot.send_message(
         message.chat.id,
-        "Assalomu alaykum!\n"
-        "ALTRON AI platformasiga xush kelibsiz.\n\n"
-        "Bu yerda o'zingiz uchun Telegram bot yaratishingiz mumkin.",
+        "✨ **ALTron AI** — biznesingiz uchun aqlli yordamchi.\n\n"
+        "Telegramda o'z AI botingizni 5 daqiqada yaratasiz. U mijozlarga "
+        "kechayu kunduz javob beradi, buyurtmalarni qabul qiladi va har "
+        "bir muhim so'rovni sizga yetkazadi.\n\n"
+        "Bir marta sozlaysiz — u tinimsiz ishlaydi.\n\n"
+        "🎁 Birinchi **7 kun bepul**. Karta so'ramaydi.",
         reply_markup=main_keyboard()
     )
 
@@ -1052,11 +1061,13 @@ def fmt_sum(value):
 
 
 PRICES_TEXT = (
-    "Tarif\n\n"
-    f"Standart — oyiga {fmt_sum(MONTHLY_PRICE)} so'm\n"
-    "3 ta bot, xabarlar cheklanmagan\n\n"
-    "Birinchi 7 kun bepul sinov: 1 bot.\n"
-    "Yillik to'lovda 2 oy bepul."
+    "💎 **Standart** — oyiga "
+    f"{fmt_sum(MONTHLY_PRICE)} so'm\n\n"
+    "· 3 ta bot — har biri alohida biznes uchun\n"
+    "· Mijozlarga cheksiz javob\n"
+    "· Buyurtma va so'rovlar sizga darhol yetadi\n"
+    "· 7 kun bepul sinov, kartani oldindan so'ramaydi\n\n"
+    "Narx o'zgarmaydi — qancha mijoz yozsa ham."
 )
 
 
@@ -1075,25 +1086,37 @@ def request_payment(chat_id, user_id):
                 (user_id, MONTHLY_PRICE, "mijoz so'rovi")
             )
     text = (
-        f"To'lov: {fmt_sum(MONTHLY_PRICE)} so'm — "
-        "Standart tarif, 1 oy.\n\n"
+        "💳 **To'lov — Standart tarif, 1 oy**\n\n"
+        f"Summa: **{fmt_sum(MONTHLY_PRICE)} so'm**\n\n"
     )
+    keyboard = types.InlineKeyboardMarkup()
     if PAYMENT_CARD:
+        card_line = PAYMENT_CARD
+        holder = ""
+        if "—" in card_line:
+            card_line, holder = [p.strip() for p in card_line.split("—", 1)]
+        text += f"Karta: `{card_line}`\n"
+        if holder:
+            text += f"Qabul qiluvchi: {holder}\n"
         text += (
-            f"Karta: {PAYMENT_CARD}\n\n"
-            "To'lagach, chekni shu chatga yuboring — "
-            "admin tasdiqlagach tarif avtomatik yoqiladi."
+            "\n1. Kartaga o'tkazing\n"
+            "2. «✅ To'lov qildim» tugmasini bosing va chekni yuboring\n"
+            "3. Tasdiqdan so'ng tarif yoqiladi — odatda 5-10 daqiqa\n\n"
+            "Savol bo'lsa, shu chatga yozing."
         )
+        keyboard.add(types.InlineKeyboardButton(
+            "✅ To'lov qildim", callback_data="pay_done"
+        ))
     else:
         text += "Karta raqamini admin shu chatda yuboradi."
-    main_bot.send_message(chat_id, text)
+    main_bot.send_message(chat_id, text, reply_markup=keyboard)
     for admin_id in ADMIN_IDS:
         try:
             main_bot.send_message(
                 admin_id,
                 f"💰 To'lov so'rovi: {user_id}\n"
                 f"Standart, 1 oy, {fmt_sum(MONTHLY_PRICE)} so'm.\n"
-                f"Tasdiqlash: /setplan {user_id} standart 1"
+                f"Tasdiqlash: /tolovlar yoki /setplan {user_id} standart 1"
             )
         except Exception as error:
             print("Adminga to'lov xabari ketmadi:", admin_id, error)
@@ -1293,7 +1316,8 @@ def show_tarif(call):
     main_bot.send_message(
         call.message.chat.id,
         PRICES_TEXT
-        + "\n\nSizning tarifingizni ko'rish: /tarif",
+        + "\n\n— — —\n"
+        + plan_status_text(call.from_user.id),
         reply_markup=keyboard
     )
 
@@ -1302,6 +1326,38 @@ def show_tarif(call):
 def pay_start(call):
     main_bot.answer_callback_query(call.id)
     request_payment(call.message.chat.id, call.from_user.id)
+
+
+@main_bot.callback_query_handler(func=lambda call: call.data == "pay_done")
+def pay_done(call):
+    user_id = call.from_user.id
+    main_bot.answer_callback_query(call.id, "Rahmat! Admin tasdiqlaydi.")
+    with db_session() as db:
+        db.execute(
+            "UPDATE payments SET note = ? "
+            "WHERE owner_id = ? AND status = 'pending'",
+            ("mijoz: to'lov qildim", user_id)
+        )
+    try:
+        main_bot.edit_message_reply_markup(
+            call.message.chat.id, call.message.message_id
+        )
+    except Exception:
+        pass
+    main_bot.send_message(
+        call.message.chat.id,
+        "✅ Rahmat! Chekni shu chatga yuboring (skrinshot ham bo'ladi) — "
+        "admin tekshirib, tarifni yoqadi. Odatda 5-10 daqiqa."
+    )
+    for admin_id in ADMIN_IDS:
+        try:
+            main_bot.send_message(
+                admin_id,
+                f"💸 Mijoz to'lov qildim dedi: {user_id}\n"
+                "Chekni tekshiring. Tasdiqlash: /tolovlar"
+            )
+        except Exception as error:
+            print("Adminga xabar ketmadi:", admin_id, error)
 
 
 @main_bot.callback_query_handler(
@@ -1398,8 +1454,10 @@ def choose_type(call):
     state["step"] = "name"
     main_bot.send_message(
         call.message.chat.id,
-        f"Tanlandi: {BOT_TYPES[type_key]['title']}\n\n"
-        "2/4. Yangi botingiz nomini yozing:"
+        f"✅ Tanlandi: {BOT_TYPES[type_key]['title']}\n\n"
+        "✏️ **2/4 · Bot nomi**\n\n"
+        "Mijozlar ko'radigan nomni yozing — qisqa va esda qoladigan "
+        "bo'lsin. Masalan: «Bellissimo», «Baraka Market»."
     )
 
 
@@ -1434,9 +1492,10 @@ def choose_template(call):
     ))
     main_bot.send_message(
         chat_id,
-        "Mana tayyor matn. Kvadrat qavs ichidagi joylarni o'zingiznikiga "
-        "almashtirsangiz yaxshi bo'ladi — bot ularni o'zidan to'qib "
-        "chiqarmaydi.\n\n" + template_text,
+        "📄 **Tayyor matn**\n\n" + template_text + "\n\n"
+        "Kvadrat qavs [ ] ichidagi joylarni o'zingiznikiga almashtiring — "
+        "bot ularni o'zidan to'qib chiqarmaydi. Tahrirlash uchun pastdagi "
+        "«✏️ Tahrirlash» tugmasini bosing.",
         reply_markup=keyboard
     )
 
@@ -1509,10 +1568,10 @@ def process_message(message):
         state["step"] = "template"
         main_bot.reply_to(
             message,
-            "3/4. Biznesingiz qaysi turga yaqin? Kategoriyani tanlang — "
-            "tayyor matn beraman, faqat o'zingiznikini almashtirasiz.\n\n"
-            "Xohlasangiz to'g'ridan-to'g'ri o'z tavsifingizni yozishingiz "
-            "ham mumkin.",
+            "📝 **3/4 · Biznesingiz haqida**\n\n"
+            "Kategoriyani tanlang — tayyor matn beraman. Uni o'zingizga "
+            "moslab tahrirlaysiz, noldan yozish shart emas.\n\n"
+            "Yoki hoziroq o'z tavsifingizni yozib yuboring.",
             reply_markup=template_keyboard()
         )
     elif step in ("template", "description", "description_confirm"):
@@ -1678,12 +1737,13 @@ def finish_creation(user_id):
         type_title = get_type(state.get("bot_type"))["title"]
         main_bot.send_message(
             user_id,
-            "✅ Bot ma'lumotlari saqlandi!\n\n"
-            f"Bot nomi: {client[2]}\n"
-            f"Turi: {type_title}\n"
-            "Bot ishga tushirilmoqda.\n\n"
-            "Yangi botingizga kirib /start yuboring.\n"
-            "Botlaringiz ro'yxati: /mybots"
+            "🎉 **Botingiz tayyor!**\n\n"
+            f"Nom: {client[2]}\n"
+            f"Turi: {type_title}\n\n"
+            "Logotip, salomlashuv va buyurtma bildirishnomalari "
+            "avtomatik sozlandi — qo'shimcha hech narsa qilish shart emas.\n\n"
+            "Yangi botingizga kirib /start yuboring va sinab ko'ring.\n"
+            "Botlaringiz: /mybots"
         )
     except sqlite3.IntegrityError:
         user_states.pop(user_id, None)

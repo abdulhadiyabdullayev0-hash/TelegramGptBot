@@ -1660,6 +1660,8 @@ def on_managed_bot(update):
     creator = update.user
     new_bot = update.bot
     state = user_states.get(creator.id)
+    print("managed_bot update:", new_bot.id, new_bot.username,
+          "step:", state and state.get("step"))
 
     # Jarayondan tashqarida yaratilgan botlarga tegmaymiz.
     if not state or state.get("step") != "managed_bot_wait":
@@ -1679,6 +1681,7 @@ def on_managed_bot(update):
 
     try:
         token_value = main_bot.get_managed_bot_token(new_bot.id)
+        print("managed_bot token olindi:", new_bot.id, bool(token_value))
         if not token_value:
             raise ValueError("Token bo'sh qaytdi")
     except Exception as error:
@@ -1750,7 +1753,9 @@ def finish_creation(user_id):
     if not state:
         return
     try:
+        print("Saqlanmoqda:", state.get("bot_name"), state.get("bot_type"))
         client_id = save_client(state)
+        print("Saqlandi id:", client_id)
         client = next(
             item for item in get_clients() if item[0] == client_id
         )
@@ -1797,6 +1802,7 @@ if __name__ == "__main__":
     init_db()
     restore_bots()
     setup_menu_commands()
+    print("DB:", os.path.abspath(DB_NAME), "botlar:", len(get_clients()))
     print("ALTRON AI ISHGA TUSHDI!")
     while True:
         try:

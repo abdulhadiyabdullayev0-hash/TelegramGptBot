@@ -1118,7 +1118,9 @@ def tolov_command(message):
     )
 
 
-@main_bot.message_handler(commands=["admin", "klientlar", "setplan"])
+@main_bot.message_handler(
+    commands=["admin", "klientlar", "setplan", "tolovlar"]
+)
 def admin_command(message):
     user_id = message.from_user.id
     if not is_admin(user_id):
@@ -1155,9 +1157,39 @@ def admin_command(message):
             f"Botlar: {bots}\n"
             f"Saqlangan xabarlar: {msgs}\n"
             f"Kutilayotgan to'lovlar: {pending}\n\n"
+            "/tolovlar — kutilayotgan to'lovlar\n"
             "/klientlar — mijozlar ro'yxati\n"
             "/setplan <id> <tarif> [oy] — tarifni yoqish"
         )
+        return
+    if command == "tolovlar":
+        with db_connect() as db:
+            rows = db.execute(
+                "SELECT id, owner_id, amount, months, plan, created_at "
+                "FROM payments WHERE status = 'pending' ORDER BY id"
+            ).fetchall()
+        if not rows:
+            main_bot.send_message(
+                message.chat.id, "Kutilayotgan to'lov yo'q."
+            )
+            return
+        for row_id, owner_id, amount, months, plan, created in rows:
+            keyboard = types.InlineKeyboardMarkup()
+            keyboard.add(types.InlineKeyboardButton(
+                "✅ Tasdiqlash", callback_data=f"pay_ok:{row_id}"
+            ))
+            keyboard.add(types.InlineKeyboardButton(
+                "❌ Rad etish", callback_data=f"pay_no:{row_id}"
+            ))
+            main_bot.send_message(
+                message.chat.id,
+                f"To'lov #{row_id}\n"
+                f"Mijoz: {owner_id}\n"
+                f"Summa: {fmt_sum(amount or MONTHLY_PRICE)} so'm\n"
+                f"Tarif: {plan}, {months} oy\n"
+                f"Vaqt: {created}",
+                reply_markup=keyboard
+            )
         return
     if command == "klientlar":
         owners = all_owner_ids()
@@ -1270,6 +1302,84 @@ def show_tarif(call):
 def pay_start(call):
     main_bot.answer_callback_query(call.id)
     request_payment(call.message.chat.id, call.from_user.id)
+
+
+@main_bot.callback_query_handler(
+    func=lambda call: call.data.startswith("pay_ok:")
+    or call.data.startswith("pay_no:")
+)
+def payment_action(call):
+    admin_id = call.from_user.id
+    main_bot.answer_callback_query(call.id)
+    if not is_admin(admin_id):
+        return
+    action, _, raw_id = call.data.partition(":")
+    try:
+        payment_id = int(raw_id)
+    except ValueError:
+        return
+    with db_connect() as db:
+        row = db.execute(
+            "SELECT id, owner_id, amount, months, plan, status "
+            "FROM payments WHERE id = ?",
+            (payment_id,)
+        ).fetchone()
+    if not row or row[5] != "pending":
+        main_bot.send_message(
+            call.message.chat.id, "Bu to'lov allaqachon ko'rib chiqilgan."
+        )
+        return
+    _, owner_id, amount, months, plan, _ = row
+    if action == "pay_ok":
+        try:
+            until = activate_plan(
+                owner_id, plan or "standart", months or 1,
+                amount=amount, note=f"admin {admin_id}"
+            )
+        except ValueError as error:
+            main_bot.send_message(call.message.chat.id, str(error))
+            return
+        with db_session() as db:
+            db.execute(
+                "UPDATE payments SET status = 'confirmed', confirmed_at = ? "
+                "WHERE id = ?",
+                (to_iso(utcnow()), payment_id)
+            )
+        result = (
+            f"✅ To'lov #{payment_id} tasdiqlandi: {owner_id}, "
+            f"{until.strftime('%d.%m.%Y')} gacha."
+        )
+        try:
+            main_bot.send_message(
+                owner_id,
+                "✅ To'lovingiz tasdiqlandi. Tarif faollashtirildi — "
+                f"{until.strftime('%d.%m.%Y')} gacha.\n/tarif — holat."
+            )
+        except Exception as error:
+            print("Mijozga xabar ketmadi:", owner_id, error)
+    else:
+        with db_session() as db:
+            db.execute(
+                "UPDATE payments SET status = 'rejected', "
+                "confirmed_at = ? WHERE id = ?",
+                (to_iso(utcnow()), payment_id)
+            )
+        result = f"❌ To'lov #{payment_id} rad etildi: {owner_id}."
+        try:
+            main_bot.send_message(
+                owner_id,
+                "To'lov tasdiqlanmadi. Savol bo'lsa, shu chatga yozing — "
+                "admin javob beradi."
+            )
+        except Exception as error:
+            print("Mijozga xabar ketmadi:", owner_id, error)
+    try:
+        main_bot.edit_message_reply_markup(
+            call.message.chat.id, call.message.message_id
+        )
+    except Exception:
+        pass
+    main_bot.send_message(call.message.chat.id, result)
 
 
 @main_bot.callback_query_handler(

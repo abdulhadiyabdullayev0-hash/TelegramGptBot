@@ -849,7 +849,10 @@ def start_customer_bot(data):
 
 
 def restore_bots():
-    for client in get_clients():
+    clients = get_clients()
+    print("Tiklanadigan mijoz botlari:", len(clients))
+    for client in clients:
+        print("  tiklanadi:", client[0], client[1])
         start_customer_bot(client)
 
 
@@ -1192,7 +1195,7 @@ def admin_command(message):
             f"Kutilayotgan to'lovlar: {pending}\n\n"
             "/tolovlar — kutilayotgan to'lovlar\n"
             "/klientlar — mijozlar ro'yxati\n"
-            "/setplan <id> <tarif> [oy] — tarifni yoqish"
+            "/setplan <id> <tarif> (oy) — tarifni yoqish"
         )
         return
     if command == "tolovlar":
@@ -1253,7 +1256,7 @@ def admin_command(message):
     if len(parts) < 3 or not parts[1].isdigit():
         main_bot.send_message(
             message.chat.id,
-            "Format: /setplan <owner_id> <standart> [oy]"
+            "Format: /setplan <owner_id> <standart> (oy)"
         )
         return
     target = int(parts[1])
@@ -1502,8 +1505,8 @@ def choose_template(call):
     ))
     main_bot.send_message(
         chat_id,
-        "📄 **Tayyor matn**\n\n" + template_text + "\n\n"
-        "Kvadrat qavs [ ] ichidagi joylarni o'zingiznikiga almashtiring — "
+        "📄 **Tayyor matn**\n\n" + md_escape(template_text) + "\n\n"
+        "Kvadrat qavs ichidagi joylarni o'zingiznikiga almashtiring — "
         "bot ularni o'zidan to'qib chiqarmaydi. Tahrirlash uchun pastdagi "
         "«✏️ Tahrirlash» tugmasini bosing.",
         reply_markup=keyboard
@@ -1525,7 +1528,7 @@ def confirm_description(call):
         main_bot.send_message(
             chat_id,
             "Yaxshi. Matnni tayyor holda yuboring — kvadrat qavs "
-            "[...] ichidagi joylarni o'zingiznikiga almashtirib. "
+            "ichidagi joylarni o'zingiznikiga almashtirib. "
             "Yuborgan matningiz shu shablon o'rniga qo'yiladi.\n\n"
             "Bekor qilish uchun /cancel."
         )

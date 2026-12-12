@@ -94,7 +94,15 @@ try:
 except Exception:
     raise ValueError("MASTER_KEY formati noto'g'ri!")
 
-main_bot = telebot.TeleBot(BOT_TOKEN)
+main_bot = telebot.TeleBot(BOT_TOKEN, parse_mode="Markdown")
+
+
+def md_escape(value):
+    """Foydalanuvchi yozgan matnni Markdown uchun xavfsiz qiladi."""
+    text = str(value or "")
+    for char in ("_", "*", "`", "["):
+        text = text.replace(char, "\\" + char)
+    return text
 
 if not hasattr(main_bot, "managed_bot_handler"):
     raise RuntimeError(
@@ -991,7 +999,9 @@ def show_my_bots(chat_id, user_id):
     result = "📋 **Mening botlarim**\n\n"
     for number, client in enumerate(clients, start=1):
         type_title = get_type(client[2])["title"]
-        result += f"{number}. **{client[1]}**\n{type_title}\n\n"
+        result += (
+            f"{number}. **{md_escape(client[1])}**\n{type_title}\n\n"
+        )
     result += "Yangi bot qo'shish: /newbot"
     main_bot.send_message(chat_id, result)
 
@@ -1738,7 +1748,7 @@ def finish_creation(user_id):
         main_bot.send_message(
             user_id,
             "🎉 **Botingiz tayyor!**\n\n"
-            f"Nom: {client[2]}\n"
+            f"Nom: {md_escape(client[2])}\n"
             f"Turi: {type_title}\n\n"
             "Logotip, salomlashuv va buyurtma bildirishnomalari "
             "avtomatik sozlandi — qo'shimcha hech narsa qilish shart emas.\n\n"

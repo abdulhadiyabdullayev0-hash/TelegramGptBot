@@ -1597,9 +1597,21 @@ if __name__ == "__main__":
     restore_bots()
     setup_menu_commands()
     print("ALTRON AI ISHGA TUSHDI!")
-    main_bot.infinity_polling(
-        skip_pending=True,
-        timeout=30,
-        long_polling_timeout=30,
-        allowed_updates=["message", "callback_query", "managed_bot"]
-    )
+    while True:
+        try:
+            main_bot.infinity_polling(
+                skip_pending=True,
+                timeout=30,
+                long_polling_timeout=30,
+                allowed_updates=["message", "callback_query", "managed_bot"]
+            )
+            break
+        except telebot.apihelper.ApiTelegramException as error:
+            # Deploy paytida eski konteyner hali poll qilyapti bo'lishi
+            # mumkin — 409 conflict. Crash-loop o'rniga kutib qayta urinamiz.
+            if getattr(error, "error_code", None) == 409:
+                print("409: eski instance hali ishlayapti, 5 soniyadan "
+                      "keyin qayta urinaman")
+                time.sleep(5)
+                continue
+            raise

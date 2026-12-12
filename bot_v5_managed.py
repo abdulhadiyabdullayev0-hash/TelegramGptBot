@@ -1,9 +1,13 @@
 import html
 import json
 import os
+import random
+import re
 import sqlite3
+import string
 import threading
 import time
+import unicodedata
 from collections import deque
 from contextlib import contextmanager
 from urllib.parse import quote_plus
@@ -13,6 +17,8 @@ import telebot
 from telebot import types
 from openai import OpenAI
 from cryptography.fernet import Fernet
+
+from templates import TEMPLATES
 
 
 # ==========================================
@@ -72,6 +78,97 @@ def get_manager_username():
     else:
         manager_username_cache = main_bot.get_me().username
     return manager_username_cache
+
+
+def slugify_bot_name(name, max_len=14):
+    """Bot nomidan lotincha username bo'lagi yasaydi."""
+    text = (name or "").strip().lower()
+    for old, new in (
+        ("o'", "o"), ("o‘", "o"), ("o`", "o"),
+        ("g'", "g"), ("g‘", "g"),
+        ("'", ""), ("‘", ""), ("`", ""),
+    ):
+        text = text.replace(old, new)
+    text = unicodedata.normalize("NFKD", text)
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    text = re.sub(r"[^a-z0-9]+", "_", text).strip("_")
+    return text[:max_len].strip("_") or "altron"
+
+
+def make_suggested_username(bot_name, user_id):
+    """Takrorlanmaydigan username: nom + tasodifiy raqamlar + 'bot'."""
+    slug = slugify_bot_name(bot_name)
+    tail = str(user_id % 100000).zfill(5)
+    tail += "".join(random.choices(string.digits, k=4))
+    return f"{slug}_{tail}bot"[:32]
+
+
+def remove_create_button(user_id, message_id):
+    """Yaratish tugmasini xabardan olib tashlaydi (qayta bosilmasin)."""
+    if not message_id:
+        return
+    try:
+        main_bot.edit_message_reply_markup(user_id, message_id)
+    except Exception as error:
+        print("Tugmani olib tashlashda xatolik:", error)
+
+
+def make_create_url(bot_name, user_id):
+    """Managed-bot yaratish havolasi (username har safar yangi)."""
+    manager_username = get_manager_username()
+    suggested_username = make_suggested_username(bot_name, user_id)
+    return (
+        f"https://t.me/newbot/{manager_username}/"
+        f"{suggested_username}?name={quote_plus(bot_name)}"
+    )
+
+
+def send_create_link(chat_id, user_id, reply_message=None, retry=False):
+    """Bot yaratish havolasini yuboradi va holatni yangilaydi."""
+    state = user_states.get(user_id)
+    if not state:
+        return
+    bot_name = state.get("bot_name", "Mening AI botim")
+    try:
+        create_url = make_create_url(bot_name, user_id)
+    except Exception as error:
+        print("Manager username olishda xatolik:", error)
+        text = "Hozir havolani tayyorlab bo'lmadi. Bir oz kutib, qaytadan yozing."
+        if reply_message is not None:
+            main_bot.reply_to(reply_message, text)
+        else:
+            main_bot.send_message(chat_id, text)
+        return
+
+    if retry:
+        # Eski havoladagi tugma ishlamasin.
+        remove_create_button(user_id, state.get("create_message_id"))
+
+    keyboard = types.InlineKeyboardMarkup()
+    keyboard.add(types.InlineKeyboardButton(
+        "🤖 Botni yaratish", url=create_url
+    ))
+    if retry:
+        text = (
+            "Yangi havola tayyor — username yangi, band bo'lmaydi.\n"
+            "Pastdagi tugmani bosing."
+        )
+    else:
+        text = (
+            "4/4. Pastdagi tugmani bosing — Telegram bot uchun username "
+            "va nomni taklif qiladi, siz tasdiqlaysiz.\n\n"
+            "Token qo'lda ko'chirish shart emas: tasdiqdan keyin bot "
+            "avtomatik qo'shiladi.\n"
+            "Bekor qilish uchun /cancel yuboring."
+        )
+    state["step"] = "managed_bot_wait"
+    if reply_message is not None:
+        sent = main_bot.reply_to(
+            reply_message, text, reply_markup=keyboard
+        )
+    else:
+        sent = main_bot.send_message(chat_id, text, reply_markup=keyboard)
+    state["create_message_id"] = sent.message_id
 
 
 user_states = {}
@@ -150,6 +247,14 @@ OWNER_RULES = (
 )
 
 
+PLACEHOLDER_RULES = (
+    "\nMatnda kvadrat qavs ichida qolgan [ ] joylar biznes egasi "
+    "tomonidan to'ldirilmagan. Ularni o'zingizdan to'qimang; agar savol "
+    "shunday joyga tegishli bo'lsa, aniq javob bermang va biznes egasi "
+    "bilan bog'lanishni tavsiya qiling.\n"
+)
+
+
 def build_system_prompt(type_key, bot_name, description):
     bot_type = get_type(type_key)
     text = bot_type["prompt"].format(
@@ -157,6 +262,7 @@ def build_system_prompt(type_key, bot_name, description):
         description=description
     )
     text += COMMON_RULES
+    text += PLACEHOLDER_RULES
     if bot_type.get("notify"):
         text += OWNER_RULES
     return text
@@ -562,11 +668,23 @@ def type_keyboard():
     return keyboard
 
 
+def template_keyboard():
+    keyboard = types.InlineKeyboardMarkup()
+    for key, item in TEMPLATES.items():
+        keyboard.add(types.InlineKeyboardButton(
+            item["title"], callback_data=f"tpl_{key}"
+        ))
+    keyboard.add(types.InlineKeyboardButton(
+        "✍️ O'zim yozaman", callback_data="tpl_empty"
+    ))
+    return keyboard
+
+
 def begin_creation(chat_id, user_id):
     user_states[user_id] = {"step": "type", "owner_id": user_id}
     main_bot.send_message(
         chat_id,
-        "1/5. Qanday bot yaratmoqchisiz? Turini tanlang:\n\n"
+        "1/4. Qanday bot yaratmoqchisiz? Turini tanlang:\n\n"
         "Bekor qilish uchun /cancel yuboring.",
         reply_markup=type_keyboard()
     )
@@ -666,8 +784,70 @@ def choose_type(call):
     main_bot.send_message(
         call.message.chat.id,
         f"Tanlandi: {BOT_TYPES[type_key]['title']}\n\n"
-        "2/5. Yangi botingiz nomini yozing:"
+        "2/4. Yangi botingiz nomini yozing:"
     )
+
+
+@main_bot.callback_query_handler(
+    func=lambda call: call.data.startswith("tpl_")
+)
+def choose_template(call):
+    user_id = call.from_user.id
+    state = user_states.get(user_id)
+    main_bot.answer_callback_query(call.id)
+    if not state or state.get("step") != "template":
+        return
+    key = call.data[len("tpl_"):]
+    chat_id = call.message.chat.id
+    if key == "empty":
+        state["step"] = "description"
+        type_info = get_type(state.get("bot_type"))
+        main_bot.send_message(chat_id, "3/4. " + type_info["ask"])
+        return
+    item = TEMPLATES.get(key)
+    if not item:
+        return
+    template_text = item["text"][:3000]
+    state["description"] = template_text
+    state["step"] = "description_confirm"
+    keyboard = types.InlineKeyboardMarkup()
+    keyboard.add(types.InlineKeyboardButton(
+        "✅ Shunday qoldirish", callback_data="desc_ok"
+    ))
+    keyboard.add(types.InlineKeyboardButton(
+        "✏️ O'zim yozaman", callback_data="desc_edit"
+    ))
+    main_bot.send_message(
+        chat_id,
+        "Mana tayyor matn. Kvadrat qavs ichidagi joylarni o'zingiznikiga "
+        "almashtirsangiz yaxshi bo'ladi — bot ularni o'zidan to'qib "
+        "chiqarmaydi.\n\n" + template_text,
+        reply_markup=keyboard
+    )
+
+
+@main_bot.callback_query_handler(
+    func=lambda call: call.data in ["desc_ok", "desc_edit"]
+)
+def confirm_description(call):
+    user_id = call.from_user.id
+    state = user_states.get(user_id)
+    main_bot.answer_callback_query(call.id)
+    if not state or state.get("step") != "description_confirm":
+        return
+    chat_id = call.message.chat.id
+    if call.data == "desc_edit":
+        state["step"] = "description"
+        type_info = get_type(state.get("bot_type"))
+        main_bot.send_message(chat_id, "3/4. " + type_info["ask"])
+        return
+    try:
+        main_bot.edit_message_reply_markup(
+            chat_id, call.message.message_id
+        )
+    except Exception:
+        pass
+    send_create_link(chat_id, user_id)
 
 
 # ==========================================
@@ -702,47 +882,21 @@ def process_message(message):
         )
     elif step == "name":
         state["bot_name"] = value[:60]
-        state["step"] = "description"
-        type_info = get_type(state.get("bot_type"))
-        main_bot.reply_to(message, "3/5. " + type_info["ask"])
-    elif step == "description":
+        state["step"] = "template"
+        main_bot.reply_to(
+            message,
+            "3/4. Biznesingiz qaysi turga yaqin? Kategoriyani tanlang — "
+            "tayyor matn beraman, faqat o'zingiznikini almashtirasiz.\n\n"
+            "Xohlasangiz to'g'ridan-to'g'ri o'z tavsifingizni yozishingiz "
+            "ham mumkin.",
+            reply_markup=template_keyboard()
+        )
+    elif step in ("template", "description", "description_confirm"):
         state["description"] = value[:3000]
-
-        suggested_username = f"altron{user_id}bot"
-        bot_name = state.get("bot_name", "Mening AI botim")
-        try:
-            manager_username = get_manager_username()
-        except Exception as error:
-            print("Manager username olishda xatolik:", error)
-            main_bot.reply_to(
-                message,
-                "Hozir havolani tayyorlab bo'lmadi. Bir oz kutib, "
-                "qaytadan yozing."
-            )
-            return
-        create_url = (
-            f"https://t.me/newbot/{manager_username}/"
-            f"{suggested_username}?name={quote_plus(bot_name)}"
-        )
-        keyboard = types.InlineKeyboardMarkup()
-        keyboard.add(types.InlineKeyboardButton(
-            "🤖 Botni yaratish", url=create_url
-        ))
-        state["step"] = "managed_bot_wait"
-        main_bot.reply_to(
-            message,
-            "4/5. Pastdagi tugmani bosing — Telegram bot uchun username "
-            "va nomni taklif qiladi, siz tasdiqlaysiz.\n\n"
-            "Token qo'lda ko'chirish shart emas: tasdiqdan keyin bot "
-            "avtomatik qo'shiladi.\n"
-            "Bekor qilish uchun /cancel yuboring.",
-            reply_markup=keyboard
-        )
+        send_create_link(message.chat.id, user_id, reply_message=message)
     elif step == "managed_bot_wait":
-        main_bot.reply_to(
-            message,
-            "Iltimos, yuqoridagi «🤖 Botni yaratish» tugmasini bosing "
-            "yoki /cancel bilan bekor qiling."
+        send_create_link(
+            message.chat.id, user_id, reply_message=message, retry=True
         )
     elif step == "api_mode":
         main_bot.reply_to(
@@ -784,7 +938,19 @@ def on_managed_bot(update):
 
     # Jarayondan tashqarida yaratilgan botlarga tegmaymiz.
     if not state or state.get("step") != "managed_bot_wait":
+        try:
+            main_bot.send_message(
+                creator.id,
+                "Bot yaratildi, lekin hozir yaratish jarayoni yoq edi, "
+                "shuning uchun uni saqlab bo'lmadi.\n"
+                "Qaytadan boshlash uchun /newbot yuboring."
+            )
+        except Exception as error:
+            print("Ortiqcha managed bot xabari yuborilmadi:", error)
         return
+
+    # Tugma qayta bosilmasin.
+    remove_create_button(creator.id, state.get("create_message_id"))
 
     try:
         token_value = main_bot.get_managed_bot_token(new_bot.id)
@@ -801,53 +967,44 @@ def on_managed_bot(update):
         return
 
     state["token"] = token_value
-    state["step"] = "api_mode"
+    state["step"] = "finishing"
 
-    keyboard = types.InlineKeyboardMarkup()
-    keyboard.add(types.InlineKeyboardButton(
-        "O'z API kalitim", callback_data="api_own"
-    ))
-    keyboard.add(types.InlineKeyboardButton(
-        "Altron API xizmati", callback_data="api_shared"
-    ))
+    if not OPENAI_API_KEY:
+        main_bot.send_message(
+            creator.id,
+            f"Bot tasdiqlandi: @{new_bot.username}\n\n"
+            "Lekin Altron API xizmati hozir sozlanmagan. "
+            "Iltimos, keyinroq urinib ko'ring yoki qo'llab-quvvatlashga "
+            "yozing."
+        )
+        user_states.pop(creator.id, None)
+        return
+
+    # Mijoz hech narsa tanlamaydi — bot darhol Altron xizmatiga ulanadi.
+    state["api_mode"] = "shared"
+    state["api_key"] = None
     main_bot.send_message(
         creator.id,
-        f"Bot tasdiqlandi: @{new_bot.username}\n\n"
-        "5/5. OpenAI xizmatini tanlang:",
-        reply_markup=keyboard
+        f"✅ Bot tasdiqlandi: @{new_bot.username}\n\n"
+        "✅ Altron AI xizmatiga ulanmoqda — bir necha soniyada tayyor.",
     )
+    finish_creation(creator.id)
 
 
 # ==========================================
-# 8. API XIZMATINI TANLASH
+# 8.1. ESKI TUGMALAR (eski xabarlardan qolgan)
 # ==========================================
 
 @main_bot.callback_query_handler(
     func=lambda call: call.data in ["api_own", "api_shared"]
 )
-def choose_api(call):
-    user_id = call.from_user.id
-    state = user_states.get(user_id)
+def legacy_api_choice(call):
     main_bot.answer_callback_query(call.id)
-    if not state or state.get("step") != "api_mode":
-        return
-
-    if call.data == "api_own":
-        state["step"] = "api_key"
-        main_bot.send_message(
-            user_id,
-            "OpenAI API kalitingizni yuboring.\n"
-            "Xabar tekshirilgach o'chiriladi."
-        )
-    else:
-        if not OPENAI_API_KEY:
-            main_bot.send_message(
-                user_id, "Altron API xizmati hozir sozlanmagan."
-            )
-            return
-        state["api_mode"] = "shared"
-        state["api_key"] = None
-        finish_creation(user_id)
+    main_bot.send_message(
+        call.from_user.id,
+        "Bu qadam endi kerak emas — bot Altron AI xizmatiga avtomatik "
+        "ulanadi.\nYangi bot yaratish uchun /newbot yuboring."
+    )
 
 
 # ==========================================
@@ -872,6 +1029,7 @@ def finish_creation(user_id):
             daemon=True
         ).start()
 
+        remove_create_button(user_id, state.get("create_message_id"))
         user_states.pop(user_id, None)
         type_title = get_type(state.get("bot_type"))["title"]
         main_bot.send_message(

@@ -55,7 +55,12 @@ ADMIN_IDS = {
     if item.strip().isdigit()
 }
 
-# Tariflar: botlar soni va oylik xabar limiti.
+# Tariflar: bit yoki cheksiz xabar. 0 = cheklanmagan.
+MONTHLY_PRICE = 250000
+
+# Faqat suiiste'molga qarshi yashirin chegara — mijozga ko'rsatilmaydi.
+SAFETY_MESSAGE_CAP = 20000
+
 PLANS = {
     "trial": {
         "title": "Sinov",
@@ -63,24 +68,19 @@ PLANS = {
         "messages": 100,
         "trial": True,
     },
-    "start": {
-        "title": "Start",
-        "bots": 1,
-        "messages": 1000,
-        "trial": False,
-    },
-    "biznes": {
-        "title": "Biznes",
+    "standart": {
+        "title": "Standart",
         "bots": 3,
-        "messages": 5000,
+        "messages": 0,
         "trial": False,
     },
-    "custom": {
-        "title": "Custom",
-        "bots": 10,
-        "messages": 50000,
-        "trial": False,
-    },
+}
+
+# Eski nomlar bilan kelgan buyruqlar ishlamasin deb qolmaydi.
+PLAN_ALIASES = {
+    "start": "standart",
+    "biznes": "standart",
+    "custom": "standart",
 }
 
 if not BOT_TOKEN:
@@ -481,7 +481,7 @@ def plan_info(owner_id):
     owner_id, plan_key, trial_ends, expires_at, period_start, msg_count = (
         get_owner(owner_id)
     )
-    plan = PLANS.get(plan_key, PLANS["trial"])
+    plan = PLANS.get(PLAN_ALIASES.get(plan_key, plan_key), PLANS["trial"])
     now = utcnow()
     if plan_key == "trial":
         until = parse_iso(trial_ends)
@@ -542,19 +542,24 @@ def consume_message(owner_id):
         used = 0
     else:
         used = info["msg_count"]
-    if used >= info["messages"]:
-        return {"ok": False, "reason": "limit", "info": info}
+    limit = info["messages"]
+    cap = limit if limit else SAFETY_MESSAGE_CAP
+    if used >= cap:
+        reason = "limit" if limit else "safety"
+        return {"ok": False, "reason": reason, "info": info}
     with db_session() as db:
         db.execute(
             "UPDATE owners SET msg_count = msg_count + 1 "
             "WHERE owner_id = ?",
             (owner_id,)
         )
-    return {"ok": True, "left": info["messages"] - used - 1, "info": info}
+    left = cap - used - 1
+    return {"ok": True, "left": left, "info": info}
 
 
 def activate_plan(owner_id, plan_key, months=1, amount=None, note=None):
     """Tarifni yoqadi — qo'lda tasdiq, keyinchalik Click/Payme ham shu yerga."""
+    plan_key = PLAN_ALIASES.get(plan_key, plan_key)
     if plan_key not in PLANS:
         raise ValueError(f"Noma'lum tarif: {plan_key}")
     now = utcnow()
@@ -563,10 +568,7 @@ def activate_plan(owner_id, plan_key, months=1, amount=None, note=None):
         start = info["until"]
     else:
         start = now
-    if plan_key == "custom":
-        until = start + timedelta(days=365)
-    else:
-        until = start + timedelta(days=30 * max(1, months))
+    until = start + timedelta(days=30 * max(1, months))
     with db_session() as db:
         db.execute(
             "UPDATE owners SET plan = ?, expires_at = ?, msg_count = 0, "
@@ -583,18 +585,23 @@ def activate_plan(owner_id, plan_key, months=1, amount=None, note=None):
 
 def plan_status_text(owner_id):
     info = plan_info(owner_id)
-    left = max(0, info["messages"] - info["msg_count"])
     if info["until"]:
         until_text = info["until"].strftime("%d.%m.%Y")
     else:
         until_text = "—"
     state = "faol" if info["active"] else "tugagan"
+    if info["messages"]:
+        messages_text = (
+            f"{info['msg_count']}/{info['messages']} "
+            f"(qoldi: {max(0, info['messages'] - info['msg_count'])})"
+        )
+    else:
+        messages_text = f"{info['msg_count']} (cheklanmagan)"
     return (
         f"Tarif: {info['title']} ({state})\n"
         f"Amal qiladi: {until_text} gacha\n"
         f"Botlar: {len(get_user_clients(owner_id))}/{info['bots']}\n"
-        f"Shu oyda xabarlar: {info['msg_count']}/{info['messages']}"
-        f" (qoldi: {left})"
+        f"Shu oyda xabarlar: {messages_text}"
     )
 
 
@@ -1036,15 +1043,57 @@ def all_owner_ids():
 
 PAYMENT_CARD = os.getenv("PAYMENT_CARD", "").strip()
 
+
+def fmt_sum(value):
+    return f"{value:,}".replace(",", " ")
+
+
 PRICES_TEXT = (
-    "Tariflar\n\n"
-    "Start — sozlash 300 000 so'm + oyiga 150 000 so'm\n"
-    "1 bot, oyiga 1 000 xabar\n\n"
-    "Biznes — sozlash 500 000 so'm + oyiga 250 000 so'm\n"
-    "3 bot, oyiga 5 000 xabar\n\n"
-    "Custom — 1 500 000–3 000 000 so'm, bir martalik, kelishilgan holda\n\n"
+    "Tarif\n\n"
+    f"Standart — oyiga {fmt_sum(MONTHLY_PRICE)} so'm\n"
+    "3 ta bot, xabarlar cheklanmagan\n\n"
+    "Birinchi 7 kun bepul sinov: 1 bot.\n"
     "Yillik to'lovda 2 oy bepul."
 )
+
+
+def request_payment(chat_id, user_id):
+    with db_session() as db:
+        exists = db.execute(
+            "SELECT id FROM payments "
+            "WHERE owner_id = ? AND status = 'pending'",
+            (user_id,)
+        ).fetchone()
+        if not exists:
+            db.execute(
+                "INSERT INTO payments "
+                "(owner_id, amount, months, plan, status, note) "
+                "VALUES (?, ?, 1, 'standart', 'pending', ?)",
+                (user_id, MONTHLY_PRICE, "mijoz so'rovi")
+            )
+    text = (
+        f"To'lov: {fmt_sum(MONTHLY_PRICE)} so'm — "
+        "Standart tarif, 1 oy.\n\n"
+    )
+    if PAYMENT_CARD:
+        text += (
+            f"Karta: {PAYMENT_CARD}\n\n"
+            "To'lagach, chekni shu chatga yuboring — "
+            "admin tasdiqlagach tarif avtomatik yoqiladi."
+        )
+    else:
+        text += "Karta raqamini admin shu chatda yuboradi."
+    main_bot.send_message(chat_id, text)
+    for admin_id in ADMIN_IDS:
+        try:
+            main_bot.send_message(
+                admin_id,
+                f"💰 To'lov so'rovi: {user_id}\n"
+                f"Standart, 1 oy, {fmt_sum(MONTHLY_PRICE)} so'm.\n"
+                f"Tasdiqlash: /setplan {user_id} standart 1"
+            )
+        except Exception as error:
+            print("Adminga to'lov xabari ketmadi:", admin_id, error)
 
 
 @main_bot.message_handler(commands=["tarif", "status"])
@@ -1058,21 +1107,12 @@ def tarif_command(message):
 
 @main_bot.message_handler(commands=["tolov"])
 def tolov_command(message):
-    text = PRICES_TEXT
-    if PAYMENT_CARD:
-        text += (
-            "\n\nTo'lov: karta orqali\n"
-            f"{PAYMENT_CARD}\n\n"
-            "To'lovni amalga oshirgach, chekni shu chatga yuboring — "
-            "tarif qo'lda tasdiqlanadi."
-        )
-    else:
-        text += (
-            "\n\nTo'lovni amalga oshirish uchun shu chatga "
-            "«To'lov qilmoqchiman» deb yozing — to'lov ma'lumotlari "
-            "yuboriladi."
-        )
-    main_bot.send_message(message.chat.id, text)
+    main_bot.send_message(
+        message.chat.id,
+        PRICES_TEXT
+        + "\n\nTo'lovni boshlash uchun shu chatga "
+        "«To'lov qilmoqchiman» deb yozing."
+    )
 
 
 @main_bot.message_handler(commands=["admin", "klientlar", "setplan"])
@@ -1130,10 +1170,13 @@ def admin_command(message):
             )
             state = "faol" if info["active"] else "tugagan"
             bots = len(get_user_clients(owner_id))
+            msg_display = (
+                "cheklanmagan" if info["messages"] == 0
+                else f"{info['msg_count']}/{info['messages']}"
+            )
             lines.append(
                 f"{owner_id} — {info['title']}, {state}, {until}, "
-                f"bot {bots}/{info['bots']}, "
-                f"xabar {info['msg_count']}/{info['messages']}"
+                f"bot {bots}/{info['bots']}, xabar {msg_display}"
             )
         main_bot.send_message(message.chat.id, "\n".join(lines))
         return
@@ -1142,11 +1185,18 @@ def admin_command(message):
     if len(parts) < 3 or not parts[1].isdigit():
         main_bot.send_message(
             message.chat.id,
-            "Format: /setplan <owner_id> <start|biznes|custom> [oy]"
+            "Format: /setplan <owner_id> <standart> [oy]"
         )
         return
     target = int(parts[1])
     plan_key = parts[2].lower()
+    plan_key = PLAN_ALIASES.get(plan_key, plan_key)
+    if plan_key not in PLANS:
+        main_bot.send_message(
+            message.chat.id,
+            "Tariflar: " + ", ".join(PLANS)
+        )
+        return
     months = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 1
     try:
         until = activate_plan(
@@ -1155,6 +1205,12 @@ def admin_command(message):
     except ValueError as error:
         main_bot.send_message(message.chat.id, str(error))
         return
+    with db_session() as db:
+        db.execute(
+            "UPDATE payments SET status = 'confirmed', confirmed_at = ? "
+            "WHERE owner_id = ? AND status = 'pending'",
+            (to_iso(utcnow()), target)
+        )
     main_bot.send_message(
         message.chat.id,
         f"Tarif yoqildi: {target} — {PLANS[plan_key]['title']} "
@@ -1240,7 +1296,7 @@ def choose_template(call):
         "✅ Shunday qoldirish", callback_data="desc_ok"
     ))
     keyboard.add(types.InlineKeyboardButton(
-        "✏️ O'zim yozaman", callback_data="desc_edit"
+        "✏️ Tahrirlash", callback_data="desc_edit"
     ))
     main_bot.send_message(
         chat_id,
@@ -1262,9 +1318,14 @@ def confirm_description(call):
         return
     chat_id = call.message.chat.id
     if call.data == "desc_edit":
-        state["step"] = "description"
-        type_info = get_type(state.get("bot_type"))
-        main_bot.send_message(chat_id, "3/4. " + type_info["ask"])
+        state["step"] = "description_edit"
+        main_bot.send_message(
+            chat_id,
+            "Yaxshi. Matnni tayyor holda yuboring — kvadrat qavs "
+            "[...] ichidagi joylarni o'zingiznikiga almashtirib. "
+            "Yuborgan matningiz shu shablon o'rniga qo'yiladi.\n\n"
+            "Bekor qilish uchun /cancel."
+        )
         return
     try:
         main_bot.edit_message_reply_markup(
@@ -1290,6 +1351,10 @@ def process_message(message):
             message,
             "Noma'lum buyruq. Buyruqlar ro'yxati uchun /help yuboring."
         )
+        return
+    lowered = value.lower().replace("‘", "'").replace("`", "'")
+    if "to'lov" in lowered and state is None:
+        request_payment(message.chat.id, user_id)
         return
     if not state:
         main_bot.reply_to(message, "Boshlash uchun /start yuboring.")
@@ -1318,6 +1383,17 @@ def process_message(message):
         )
     elif step in ("template", "description", "description_confirm"):
         state["description"] = value[:3000]
+        send_create_link(message.chat.id, user_id, reply_message=message)
+    elif step == "description_edit":
+        if len(value) < 20:
+            main_bot.reply_to(
+                message,
+                "Matn juda qisqa. Bot mijozlarga nima haqida javob berishini "
+                "batafsil yozing."
+            )
+            return
+        state["description"] = value[:3000]
+        state["step"] = "description"
         send_create_link(message.chat.id, user_id, reply_message=message)
     elif step == "managed_bot_wait":
         send_create_link(

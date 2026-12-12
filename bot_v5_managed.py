@@ -932,6 +932,9 @@ def main_keyboard():
     keyboard.add(types.InlineKeyboardButton(
         "📋 Mening botlarim", callback_data="my_bots"
     ))
+    keyboard.add(types.InlineKeyboardButton(
+        "💳 Tarif va to'lov", callback_data="show_tarif"
+    ))
     return keyboard
 
 
@@ -1246,6 +1249,27 @@ def create_bot(call):
 def my_bots(call):
     main_bot.answer_callback_query(call.id)
     show_my_bots(call.message.chat.id, call.from_user.id)
+
+
+@main_bot.callback_query_handler(func=lambda call: call.data == "show_tarif")
+def show_tarif(call):
+    main_bot.answer_callback_query(call.id)
+    keyboard = types.InlineKeyboardMarkup()
+    keyboard.add(types.InlineKeyboardButton(
+        "💳 To'lov qilish", callback_data="pay_start"
+    ))
+    main_bot.send_message(
+        call.message.chat.id,
+        PRICES_TEXT
+        + "\n\nSizning tarifingizni ko'rish: /tarif",
+        reply_markup=keyboard
+    )
+
+
+@main_bot.callback_query_handler(func=lambda call: call.data == "pay_start")
+def pay_start(call):
+    main_bot.answer_callback_query(call.id)
+    request_payment(call.message.chat.id, call.from_user.id)
 
 
 @main_bot.callback_query_handler(

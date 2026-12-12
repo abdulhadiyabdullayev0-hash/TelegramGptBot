@@ -10,6 +10,7 @@ import time
 import unicodedata
 from collections import deque
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote_plus
 
 import requests
@@ -44,6 +45,43 @@ RATE_LIMIT_SECONDS = 60
 MAX_QUESTION_LENGTH = 2000
 HISTORY_LIMIT = 10
 HISTORY_KEEP = 40
+
+TRIAL_DAYS = 7
+PERIOD_DAYS = 30
+
+ADMIN_IDS = {
+    int(item)
+    for item in os.getenv("ADMIN_IDS", "").replace(" ", "").split(",")
+    if item.strip().isdigit()
+}
+
+# Tariflar: botlar soni va oylik xabar limiti.
+PLANS = {
+    "trial": {
+        "title": "Sinov",
+        "bots": 1,
+        "messages": 100,
+        "trial": True,
+    },
+    "start": {
+        "title": "Start",
+        "bots": 1,
+        "messages": 1000,
+        "trial": False,
+    },
+    "biznes": {
+        "title": "Biznes",
+        "bots": 3,
+        "messages": 5000,
+        "trial": False,
+    },
+    "custom": {
+        "title": "Custom",
+        "bots": 10,
+        "messages": 50000,
+        "trial": False,
+    },
+}
 
 if not BOT_TOKEN:
     raise ValueError("BOT_TOKEN topilmadi!")
@@ -303,6 +341,34 @@ def init_db():
             CREATE INDEX IF NOT EXISTS idx_messages_chat
             ON messages (client_id, chat_id, id)
         """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS owners (
+                owner_id INTEGER PRIMARY KEY,
+                plan TEXT NOT NULL DEFAULT 'trial',
+                trial_ends_at TEXT,
+                expires_at TEXT,
+                period_start TEXT,
+                msg_count INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS payments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                owner_id INTEGER NOT NULL,
+                amount INTEGER NOT NULL,
+                months INTEGER NOT NULL DEFAULT 1,
+                plan TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                note TEXT,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                confirmed_at TEXT
+            )
+        """)
+        db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_payments_status
+            ON payments (status, id)
+        """)
         columns = [
             row[1] for row in db.execute("PRAGMA table_info(clients)")
         ]
@@ -364,6 +430,172 @@ def db_session():
         db.commit()
     finally:
         db.close()
+
+
+# ==========================================
+# 3.1. TARIFLAR VA LIMITLAR
+# ==========================================
+
+def utcnow():
+    return datetime.now(timezone.utc)
+
+
+def to_iso(moment):
+    return moment.isoformat()
+
+
+def parse_iso(value):
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+OWNER_FIELDS = (
+    "SELECT owner_id, plan, trial_ends_at, expires_at, "
+    "period_start, msg_count FROM owners WHERE owner_id = ?"
+)
+
+
+def get_owner(owner_id):
+    """Egasini qaytaradi; yo'q bo'lsa sinov rejimida yaratadi."""
+    with db_session() as db:
+        row = db.execute(OWNER_FIELDS, (owner_id,)).fetchone()
+        if row:
+            return row
+        now = utcnow()
+        trial_ends = to_iso(now + timedelta(days=TRIAL_DAYS))
+        db.execute(
+            "INSERT OR IGNORE INTO owners "
+            "(owner_id, plan, trial_ends_at, period_start) "
+            "VALUES (?, 'trial', ?, ?)",
+            (owner_id, trial_ends, to_iso(now))
+        )
+        return db.execute(OWNER_FIELDS, (owner_id,)).fetchone()
+
+
+def plan_info(owner_id):
+    """Tarif holati: faol yoki yo'q, qachongacha, qancha limit."""
+    owner_id, plan_key, trial_ends, expires_at, period_start, msg_count = (
+        get_owner(owner_id)
+    )
+    plan = PLANS.get(plan_key, PLANS["trial"])
+    now = utcnow()
+    if plan_key == "trial":
+        until = parse_iso(trial_ends)
+        active = until is None or now < until
+    elif plan_key == "custom":
+        until = parse_iso(expires_at)
+        active = until is None or now < until
+    else:
+        until = parse_iso(expires_at)
+        active = until is not None and now < until
+    return {
+        "key": plan_key,
+        "title": plan["title"],
+        "bots": plan["bots"],
+        "messages": plan["messages"],
+        "is_trial": plan["trial"],
+        "active": active,
+        "until": until,
+        "msg_count": msg_count,
+        "period_start": parse_iso(period_start),
+    }
+
+
+def can_create_bot(owner_id):
+    """Yangi bot yaratish mumkinmi — (yes/no, sabab)."""
+    info = plan_info(owner_id)
+    if not info["active"]:
+        return False, (
+            "Tarif muddati tugagan.\n"
+            "Tarifni faollashtirish uchun /tarif yuboring."
+        )
+    used = len(get_user_clients(owner_id))
+    if used >= info["bots"]:
+        return False, (
+            f"«{info['title']}» tarifida {info['bots']} ta bot mumkin, "
+            f"hozir {used} ta bor.\n"
+            "Ko'proq bot uchun tarifni oshiring: /tarif"
+        )
+    return True, ""
+
+
+def consume_message(owner_id):
+    """Bitta javob uchun limitdan hisoblaydi."""
+    info = plan_info(owner_id)
+    if not info["active"]:
+        return {"ok": False, "reason": "expired", "info": info}
+    now = utcnow()
+    period_start = info["period_start"]
+    if period_start is None or now - period_start >= timedelta(
+        days=PERIOD_DAYS
+    ):
+        with db_session() as db:
+            db.execute(
+                "UPDATE owners SET msg_count = 0, period_start = ? "
+                "WHERE owner_id = ?",
+                (to_iso(now), owner_id)
+            )
+        used = 0
+    else:
+        used = info["msg_count"]
+    if used >= info["messages"]:
+        return {"ok": False, "reason": "limit", "info": info}
+    with db_session() as db:
+        db.execute(
+            "UPDATE owners SET msg_count = msg_count + 1 "
+            "WHERE owner_id = ?",
+            (owner_id,)
+        )
+    return {"ok": True, "left": info["messages"] - used - 1, "info": info}
+
+
+def activate_plan(owner_id, plan_key, months=1, amount=None, note=None):
+    """Tarifni yoqadi — qo'lda tasdiq, keyinchalik Click/Payme ham shu yerga."""
+    if plan_key not in PLANS:
+        raise ValueError(f"Noma'lum tarif: {plan_key}")
+    now = utcnow()
+    info = plan_info(owner_id)
+    if info["active"] and info["until"] and info["until"] > now:
+        start = info["until"]
+    else:
+        start = now
+    if plan_key == "custom":
+        until = start + timedelta(days=365)
+    else:
+        until = start + timedelta(days=30 * max(1, months))
+    with db_session() as db:
+        db.execute(
+            "UPDATE owners SET plan = ?, expires_at = ?, msg_count = 0, "
+            "period_start = ? WHERE owner_id = ?",
+            (plan_key, to_iso(until), to_iso(now), owner_id)
+        )
+        db.execute(
+            "INSERT INTO payments (owner_id, amount, months, plan, status, "
+            "note, confirmed_at) VALUES (?, ?, ?, ?, 'confirmed', ?, ?)",
+            (owner_id, amount or 0, months, plan_key, note, to_iso(now))
+        )
+    return until
+
+
+def plan_status_text(owner_id):
+    info = plan_info(owner_id)
+    left = max(0, info["messages"] - info["msg_count"])
+    if info["until"]:
+        until_text = info["until"].strftime("%d.%m.%Y")
+    else:
+        until_text = "—"
+    state = "faol" if info["active"] else "tugagan"
+    return (
+        f"Tarif: {info['title']} ({state})\n"
+        f"Amal qiladi: {until_text} gacha\n"
+        f"Botlar: {len(get_user_clients(owner_id))}/{info['bots']}\n"
+        f"Shu oyda xabarlar: {info['msg_count']}/{info['messages']}"
+        f" (qoldi: {left})"
+    )
 
 
 def save_message(client_id, chat_id, role, content):
@@ -488,11 +720,37 @@ def customer_bot_worker(data):
             except Exception as error:
                 print("Egasiga xabar yuborib bo'lmadi:", client_id, error)
 
+        billing_notice = {"at": 0.0}
+
+        def notify_billing(reason, info):
+            now = time.time()
+            if now - billing_notice["at"] < 3600:
+                return
+            billing_notice["at"] = now
+            if reason == "limit":
+                text = (
+                    f"⚠️ «{bot_name}» botida oylik xabar limiti tugadi "
+                    f"({info['messages']} ta). Mijozlarga javob to'xtatildi.\n"
+                    "Tarifni oshirish yoki yangilash: /tarif"
+                )
+            else:
+                text = (
+                    f"⚠️ «{bot_name}» botining tarif muddati tugagan, "
+                    "bot mijozlarga javob bermayapti.\n"
+                    "Yangilash uchun: /tarif"
+                )
+            try:
+                main_bot.send_message(owner_id, text)
+            except Exception as error:
+                print("Limit xabarini yuborib bo'lmadi:", client_id, error)
+
         @customer_bot.message_handler(commands=["start"])
         def welcome(message):
-            customer_bot.reply_to(
-                message, bot_type["welcome"].format(name=bot_name)
-            )
+            text = bot_type["welcome"].format(name=bot_name)
+            info = plan_info(owner_id)
+            if info["is_trial"]:
+                text += "\n\n🧪 Sinov rejimi — Altron AI"
+            customer_bot.reply_to(message, text)
 
         @customer_bot.message_handler(commands=["reset"])
         def reset_history(message):
@@ -514,6 +772,15 @@ def customer_bot_worker(data):
                 )
                 return
             if rate == "silent":
+                return
+            usage = consume_message(owner_id)
+            if not usage["ok"]:
+                customer_bot.reply_to(
+                    message,
+                    "Bu bot hozircha javob bera olmaydi. "
+                    "Iltimos, keyinroq yozing."
+                )
+                notify_billing(usage["reason"], usage["info"])
                 return
             try:
                 history = load_history(client_id, chat_id)
@@ -641,6 +908,8 @@ def setup_menu_commands():
             types.BotCommand("start", "Tizimni ishga tushirish"),
             types.BotCommand("newbot", "Yangi AI-bot yaratish"),
             types.BotCommand("mybots", "Mening botlarim"),
+            types.BotCommand("tarif", "Tarif va limitlar"),
+            types.BotCommand("tolov", "Narxlar va to'lov"),
             types.BotCommand("cancel", "Jarayonni bekor qilish"),
             types.BotCommand("help", "Yordam"),
         ])
@@ -681,6 +950,10 @@ def template_keyboard():
 
 
 def begin_creation(chat_id, user_id):
+    allowed, reason = can_create_bot(user_id)
+    if not allowed:
+        main_bot.send_message(chat_id, reason)
+        return
     user_states[user_id] = {"step": "type", "owner_id": user_id}
     main_bot.send_message(
         chat_id,
@@ -731,6 +1004,8 @@ def help_command(message):
         "/start - Tizimni ishga tushirish\n"
         "/newbot - Yangi AI-bot yaratish\n"
         "/mybots - Mening botlarim\n"
+        "/tarif - Tarif va limitlar\n"
+        "/tolov - Tariflar narxi va to'lov\n"
         "/cancel - Jarayonni bekor qilish",
         reply_markup=main_keyboard()
     )
@@ -744,6 +1019,156 @@ def newbot_command(message):
 @main_bot.message_handler(commands=["mybots"])
 def mybots_command(message):
     show_my_bots(message.chat.id, message.from_user.id)
+
+
+def is_admin(user_id):
+    return int(user_id) in ADMIN_IDS
+
+
+def all_owner_ids():
+    with db_connect() as db:
+        rows = db.execute(
+            "SELECT owner_id FROM owners "
+            "UNION SELECT DISTINCT owner_id FROM clients"
+        ).fetchall()
+    return [row[0] for row in rows]
+
+
+PAYMENT_CARD = os.getenv("PAYMENT_CARD", "").strip()
+
+PRICES_TEXT = (
+    "Tariflar\n\n"
+    "Start — sozlash 300 000 so'm + oyiga 150 000 so'm\n"
+    "1 bot, oyiga 1 000 xabar\n\n"
+    "Biznes — sozlash 500 000 so'm + oyiga 250 000 so'm\n"
+    "3 bot, oyiga 5 000 xabar\n\n"
+    "Custom — 1 500 000–3 000 000 so'm, bir martalik, kelishilgan holda\n\n"
+    "Yillik to'lovda 2 oy bepul."
+)
+
+
+@main_bot.message_handler(commands=["tarif", "status"])
+def tarif_command(message):
+    main_bot.send_message(
+        message.chat.id,
+        plan_status_text(message.from_user.id) + "\n\n"
+        "Tariflar haqida: /tolov"
+    )
+
+
+@main_bot.message_handler(commands=["tolov"])
+def tolov_command(message):
+    text = PRICES_TEXT
+    if PAYMENT_CARD:
+        text += (
+            "\n\nTo'lov: karta orqali\n"
+            f"{PAYMENT_CARD}\n\n"
+            "To'lovni amalga oshirgach, chekni shu chatga yuboring — "
+            "tarif qo'lda tasdiqlanadi."
+        )
+    else:
+        text += (
+            "\n\nTo'lovni amalga oshirish uchun shu chatga "
+            "«To'lov qilmoqchiman» deb yozing — to'lov ma'lumotlari "
+            "yuboriladi."
+        )
+    main_bot.send_message(message.chat.id, text)
+
+
+@main_bot.message_handler(commands=["admin", "klientlar", "setplan"])
+def admin_command(message):
+    user_id = message.from_user.id
+    if not is_admin(user_id):
+        main_bot.send_message(
+            message.chat.id,
+            "Bu buyruq faqat administrator uchun.\n\n"
+            f"Sizning Telegram ID: {user_id}\n"
+            "Uni ADMIN_IDS sozlamasiga qo'shish kerak."
+        )
+        return
+    command = message.text.split()[0].lower().lstrip("/")
+    if command == "admin":
+        owners = all_owner_ids()
+        active = trial = expired = 0
+        for owner_id in owners:
+            info = plan_info(owner_id)
+            if not info["active"]:
+                expired += 1
+            elif info["is_trial"]:
+                trial += 1
+            else:
+                active += 1
+        with db_connect() as db:
+            bots = db.execute("SELECT COUNT(*) FROM clients").fetchone()[0]
+            msgs = db.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
+            pending = db.execute(
+                "SELECT COUNT(*) FROM payments WHERE status = 'pending'"
+            ).fetchone()[0]
+        main_bot.send_message(
+            message.chat.id,
+            "Admin panel\n\n"
+            f"Mijozlar: {len(owners)} "
+            f"(to'lov: {active}, sinov: {trial}, tugagan: {expired})\n"
+            f"Botlar: {bots}\n"
+            f"Saqlangan xabarlar: {msgs}\n"
+            f"Kutilayotgan to'lovlar: {pending}\n\n"
+            "/klientlar — mijozlar ro'yxati\n"
+            "/setplan <id> <tarif> [oy] — tarifni yoqish"
+        )
+        return
+    if command == "klientlar":
+        owners = all_owner_ids()
+        if not owners:
+            main_bot.send_message(message.chat.id, "Mijozlar yo'q.")
+            return
+        lines = ["Mijozlar:"]
+        for owner_id in owners[-20:]:
+            info = plan_info(owner_id)
+            until = (
+                info["until"].strftime("%d.%m.%Y")
+                if info["until"] else "—"
+            )
+            state = "faol" if info["active"] else "tugagan"
+            bots = len(get_user_clients(owner_id))
+            lines.append(
+                f"{owner_id} — {info['title']}, {state}, {until}, "
+                f"bot {bots}/{info['bots']}, "
+                f"xabar {info['msg_count']}/{info['messages']}"
+            )
+        main_bot.send_message(message.chat.id, "\n".join(lines))
+        return
+    # setplan
+    parts = message.text.split()
+    if len(parts) < 3 or not parts[1].isdigit():
+        main_bot.send_message(
+            message.chat.id,
+            "Format: /setplan <owner_id> <start|biznes|custom> [oy]"
+        )
+        return
+    target = int(parts[1])
+    plan_key = parts[2].lower()
+    months = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 1
+    try:
+        until = activate_plan(
+            target, plan_key, months, note=f"admin {user_id}"
+        )
+    except ValueError as error:
+        main_bot.send_message(message.chat.id, str(error))
+        return
+    main_bot.send_message(
+        message.chat.id,
+        f"Tarif yoqildi: {target} — {PLANS[plan_key]['title']} "
+        f"({months} oy), {until.strftime('%d.%m.%Y')} gacha."
+    )
+    try:
+        main_bot.send_message(
+            target,
+            f"✅ Tarifingiz faollashtirildi: "
+            f"{PLANS[plan_key]['title']} — "
+            f"{until.strftime('%d.%m.%Y')} gacha.\n/tarif — holat."
+        )
+    except Exception as error:
+        print("Mijozga tarif xabari yuborilmadi:", target, error)
 
 
 @main_bot.message_handler(commands=["cancel"])
@@ -964,6 +1389,15 @@ def on_managed_bot(update):
             "BotFather'da «Bot Management Mode» yoqilganini tekshirib, "
             "/cancel qilib qaytadan urinib ko'ring."
         )
+        return
+
+    allowed, reason = can_create_bot(creator.id)
+    if not allowed:
+        main_bot.send_message(
+            creator.id,
+            f"Bot yaratildi: @{new_bot.username}\n\nLekin {reason}"
+        )
+        user_states.pop(creator.id, None)
         return
 
     state["token"] = token_value

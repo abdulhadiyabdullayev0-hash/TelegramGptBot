@@ -104,6 +104,24 @@ def md_escape(value):
         text = text.replace(char, "\\" + char)
     return text
 
+
+def _plain_retry(func):
+    """Markdown buzilsa, xabarni oddiy matn sifatida qayta yuboradi."""
+    def wrapper(*args, **kwargs):
+        try:
+            return func(*args, **kwargs)
+        except telebot.apihelper.ApiTelegramException as error:
+            if error.error_code == 400 and "parse entities" in str(error):
+                kwargs["parse_mode"] = ""
+                return func(*args, **kwargs)
+            raise
+    return wrapper
+
+
+main_bot.send_message = _plain_retry(main_bot.send_message)
+main_bot.reply_to = _plain_retry(main_bot.reply_to)
+main_bot.edit_message_text = _plain_retry(main_bot.edit_message_text)
+
 if not hasattr(main_bot, "managed_bot_handler"):
     raise RuntimeError(
         "pyTelegramBotAPI versiyasi eski. Yangilang: "
@@ -827,7 +845,7 @@ def customer_bot_worker(data):
 
         print("Mijoz boti ishga tushdi:", bot_name, f"({type_key})")
         customer_bot.infinity_polling(
-            skip_pending=True, timeout=30, long_polling_timeout=30
+            skip_pending=False, timeout=30, long_polling_timeout=30
         )
     except Exception as error:
         print("Bot ishga tushirish xatosi:", client_id, error)

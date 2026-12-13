@@ -481,6 +481,22 @@ def init_db():
             ON leads (owner_id, id)
         """)
         db.execute("""
+            CREATE TABLE IF NOT EXISTS questions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                client_id INTEGER NOT NULL,
+                owner_id INTEGER NOT NULL,
+                chat_id INTEGER NOT NULL,
+                question TEXT NOT NULL,
+                answer TEXT,
+                status TEXT NOT NULL DEFAULT 'open',
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_questions_owner
+            ON questions (owner_id, status, id)
+        """)
+        db.execute("""
             CREATE TABLE IF NOT EXISTS stats (
                 owner_id INTEGER NOT NULL,
                 client_id INTEGER NOT NULL,
@@ -717,6 +733,68 @@ def get_day_stats(owner_id, day):
             "WHERE s.owner_id = ? AND s.day = ? ORDER BY s.client_id",
             (owner_id, day)
         ).fetchall()
+
+
+def save_unknown_question(client_id, owner_id, chat_id, question):
+    """Bot javob bera olmagan savolni egasiga ko'rsatish uchun saqlaydi."""
+    text = (question or "").strip()[:1500]
+    if len(text) < 5:
+        return
+    try:
+        with db_session() as db:
+            row = db.execute(
+                "SELECT id FROM questions WHERE client_id = ? "
+                "AND question = ? "
+                "AND created_at >= datetime('now', '-30 day')",
+                (client_id, text)
+            ).fetchone()
+            if row:
+                return
+            db.execute(
+                "INSERT INTO questions "
+                "(client_id, owner_id, chat_id, question) "
+                "VALUES (?, ?, ?, ?)",
+                (client_id, owner_id, chat_id, text)
+            )
+    except Exception as error:
+        print("Savolni saqlashda xatolik:", client_id, error)
+
+
+def get_question(question_id):
+    with db_connect() as db:
+        return db.execute(
+            "SELECT * FROM questions WHERE id = ?", (question_id,)
+        ).fetchone()
+
+
+def get_open_questions(owner_id, limit=10):
+    with db_connect() as db:
+        return db.execute(
+            "SELECT q.id, q.question, q.created_at, c.bot_name "
+            "FROM questions q LEFT JOIN clients c ON c.id = q.client_id "
+            "WHERE q.owner_id = ? AND q.status = 'open' "
+            "ORDER BY q.id DESC LIMIT ?",
+            (owner_id, limit)
+        ).fetchall()
+
+
+def count_open_questions(owner_id):
+    with db_connect() as db:
+        row = db.execute(
+            "SELECT COUNT(*) FROM questions "
+            "WHERE owner_id = ? AND status = 'open'",
+            (owner_id,)
+        ).fetchone()
+    return row[0] if row else 0
+
+
+def mark_question_answered(question_id, answer):
+    with db_session() as db:
+        db.execute(
+            "UPDATE questions SET answer = ?, status = 'answered' "
+            "WHERE id = ?",
+            ((answer or "")[:2000], question_id)
+        )
 
 
 def meta_get(key):
@@ -1274,6 +1352,9 @@ def customer_bot_worker(data):
                 bump_stat(owner_id, client_id, "messages")
                 if needs_owner and notify_enabled and not lead_saved:
                     bump_stat(owner_id, client_id, "unresolved")
+                    save_unknown_question(
+                        client_id, owner_id, chat_id, question
+                    )
                     notify_owner(message, question, result)
             except Exception as error:
                 print("AI xatolik:", client_id, error)
@@ -1517,6 +1598,7 @@ def setup_menu_commands():
             types.BotCommand("newbot", "Yangi AI-bot yaratish"),
             types.BotCommand("mybots", "Mening botlarim"),
             types.BotCommand("buyurtmalar", "So'nggi buyurtmalar"),
+            types.BotCommand("savollar", "Javobsiz savollar"),
             types.BotCommand("tarif", "Tarif va limitlar"),
             types.BotCommand("tolov", "Narxlar va to'lov"),
             types.BotCommand("cancel", "Jarayonni bekor qilish"),
@@ -1536,6 +1618,9 @@ def main_keyboard():
     ))
     keyboard.add(types.InlineKeyboardButton(
         "🛒 Buyurtmalar", callback_data="show_leads"
+    ))
+    keyboard.add(types.InlineKeyboardButton(
+        "❓ Javobsiz savollar", callback_data="show_questions"
     ))
     keyboard.add(types.InlineKeyboardButton(
         "💳 Tarif va to'lov", callback_data="show_tarif"
@@ -1696,6 +1781,7 @@ def help_command(message):
         "/newbot - Yangi AI-bot yaratish\n"
         "/mybots - Mening botlarim\n"
         "/buyurtmalar - So'nggi buyurtmalar\n"
+        "/savollar - Javobsiz savollar\n"
         "/tarif - Tarif va limitlar\n"
         "/tolov - Tariflar narxi va to'lov\n"
         "/cancel - Jarayonni bekor qilish",
@@ -1748,6 +1834,100 @@ def leads_text(owner_id):
 @main_bot.message_handler(commands=["buyurtmalar"])
 def leads_command(message):
     main_bot.send_message(message.chat.id, leads_text(message.from_user.id))
+
+
+def questions_panel(owner_id):
+    rows = get_open_questions(owner_id)
+    total = count_open_questions(owner_id)
+    if not rows:
+        return (
+            "❓ **Javobsiz savollar**\n\n"
+            "Hozircha yo'q. Bot javob bera olmagan savollarni shu yerda "
+            "yig'adi — siz bir marta javob bersangiz, bot keyingi safar "
+            "o'zi javob beradi.",
+            None
+        )
+    lines = [f"❓ **Javobsiz savollar** — {total} ta\n"]
+    keyboard = types.InlineKeyboardMarkup()
+    for index, (qid, question, created_at, bot_name) in enumerate(
+        rows, 1
+    ):
+        name = bot_name if bot_name else "Bot"
+        lines.append(
+            f"{index}. {md_escape(question[:200])}\n"
+            f"🤖 {md_escape(name)} · {fmt_lead_time(created_at)}"
+        )
+        keyboard.add(types.InlineKeyboardButton(
+            f"✍️ {index}-savolga javob berish", callback_data=f"qn:{qid}"
+        ))
+    if total > len(rows):
+        lines.append(f"Ko'rsatilgan: oxirgi {len(rows)} ta.")
+    return "\n\n".join(lines), keyboard
+
+
+@main_bot.message_handler(commands=["savollar"])
+def questions_command(message):
+    text, keyboard = questions_panel(message.from_user.id)
+    main_bot.send_message(message.chat.id, text, reply_markup=keyboard)
+
+
+def send_customer_answer(client_id, chat_id, answer):
+    client = get_client_row(client_id)
+    if not client:
+        return
+    message_text = f"Savolingizga javob: {answer}"[:3500]
+    with bots_lock:
+        worker = bot_instances.get(client_id)
+    try:
+        if worker:
+            worker.send_message(chat_id, message_text)
+        else:
+            telebot.TeleBot(decrypt(client[4])).send_message(
+                chat_id, message_text
+            )
+    except Exception as error:
+        print("Mijozga javob yuborilmadi:", client_id, error)
+
+
+@main_bot.callback_query_handler(
+    func=lambda call: call.data == "show_questions"
+)
+def show_questions(call):
+    main_bot.answer_callback_query(call.id)
+    text, keyboard = questions_panel(call.from_user.id)
+    try:
+        main_bot.edit_message_text(
+            text, call.message.chat.id, call.message.message_id,
+            reply_markup=keyboard
+        )
+    except Exception as error:
+        print("Savollarni ko'rsatishda xatolik:", error)
+        main_bot.send_message(
+            call.message.chat.id, text, reply_markup=keyboard
+        )
+
+
+@main_bot.callback_query_handler(
+    func=lambda call: call.data.startswith("qn:")
+)
+def question_answer_start(call):
+    main_bot.answer_callback_query(call.id)
+    qid = int(call.data.split(":", 1)[1])
+    question = get_question(qid)
+    if not question or question[2] != call.from_user.id:
+        main_bot.send_message(call.message.chat.id, "Savol topilmadi.")
+        return
+    user_states[call.from_user.id] = {
+        "step": "answer_question",
+        "question_id": qid
+    }
+    main_bot.send_message(
+        call.message.chat.id,
+        "✍️ **Javob yozing**\n\n"
+        f"Savol: {md_escape(question[4][:400])}\n\n"
+        "Javobingizni bitta xabar qilib yuboring — bilim bazasiga "
+        "qo'shaman va mijozga yuboraman."
+    )
 
 
 def is_admin(user_id):
@@ -2623,6 +2803,33 @@ def process_message(message):
             f"✅ Bilim bazasiga qo'shildi. Jami: {len(total)} belgi.\n"
             "Endi bot shu ma'lumotdan javob beradi."
         )
+    elif step == "answer_question":
+        if len(value) < 3:
+            main_bot.reply_to(message, "Javob juda qisqa. To'liqroq yozing.")
+            return
+        question = get_question(state.get("question_id"))
+        if not question or question[2] != user_id:
+            user_states.pop(user_id, None)
+            main_bot.reply_to(message, "Savol topilmadi.")
+            return
+        answer = value[:2000]
+        mark_question_answered(question[0], answer)
+        append_knowledge(
+            question[1],
+            f"Savol: {question[4]}\nJavob: {answer}"
+        )
+        user_states.pop(user_id, None)
+        main_bot.reply_to(
+            message,
+            "✅ Javob bilim bazasiga qo'shildi — endi bot shunday "
+            "savollarga o'zi javob beradi.\n"
+            "Mijozga ham javob yuborildi."
+        )
+        threading.Thread(
+            target=send_customer_answer,
+            args=(question[1], question[3], answer),
+            daemon=True
+        ).start()
     elif step == "managed_bot_wait":
         send_create_link(
             message.chat.id, user_id, reply_message=message, retry=True

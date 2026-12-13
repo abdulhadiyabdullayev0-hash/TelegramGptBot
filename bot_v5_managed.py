@@ -49,6 +49,10 @@ HISTORY_KEEP = 40
 TRIAL_DAYS = 7
 PERIOD_DAYS = 30
 
+# Toshkent vaqti (UTC+5, yozgi vaqtga o'tilmaydi).
+TASHKENT_TZ = timezone(timedelta(hours=5))
+REPORT_HOUR = 21
+
 ADMIN_IDS = {
     int(item)
     for item in os.getenv("ADMIN_IDS", "").replace(" ", "").split(",")
@@ -315,6 +319,51 @@ OWNER_RULES = (
 )
 
 
+LEAD_RULES = (
+    "\nBuyurtma qabul qilish: agar mijoz biror narsa buyurtma bermoqchi, "
+    "joy band qilmoqchi yoki xizmatga yozilmoqchi bo'lsa, avval ismini, "
+    "telefon raqamini va buyurtma tafsilotlarini (nima, qachon, qancha) "
+    "so'rab oling. Hammasi aniq bo'lgach save_lead funksiyasini chaqiring. "
+    "Funksiya bajarilgach, mijozga buyurtmasi qabul qilinganini va biznes "
+    "egasi tez orada bog'lanishini qisqa tasdiqlang. Ma'lumot to'liq "
+    "bo'lmasa funksiyani chaqirmang — savol bering. Oddiy savol-javobda "
+    "bu funksiyani chaqirmang.\n"
+)
+
+LEAD_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "save_lead",
+        "description": (
+            "Mijozning buyurtmasi, bron qilishi yoki xizmatga yozilishini "
+            "biznes egasiga yuboradi. Mijoz ismi, telefoni va tafsilotlar "
+            "aniq bo'lgandagina chaqiriladi."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "Mijozning ismi"
+                },
+                "phone": {
+                    "type": "string",
+                    "description": "Mijozning telefon raqami"
+                },
+                "details": {
+                    "type": "string",
+                    "description": (
+                        "Nima buyurtma qilmoqchi: mahsulot yoki xizmat, "
+                        "vaqti, soni va boshqa tafsilotlar"
+                    )
+                },
+            },
+            "required": ["name", "phone", "details"],
+        },
+    },
+}
+
+
 PLACEHOLDER_RULES = (
     "\nMatnda kvadrat qavs ichida qolgan [ ] joylar biznes egasi "
     "tomonidan to'ldirilmagan. Ularni o'zingizdan to'qimang; agar savol "
@@ -333,6 +382,7 @@ def build_system_prompt(type_key, bot_name, description):
     text += PLACEHOLDER_RULES
     if bot_type.get("notify"):
         text += OWNER_RULES
+        text += LEAD_RULES
     return text
 
 
@@ -410,6 +460,33 @@ def init_db():
                 client_id INTEGER PRIMARY KEY,
                 content TEXT NOT NULL,
                 updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS leads (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                client_id INTEGER NOT NULL,
+                owner_id INTEGER NOT NULL,
+                chat_id INTEGER NOT NULL,
+                name TEXT,
+                phone TEXT,
+                details TEXT,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_leads_owner
+            ON leads (owner_id, id)
+        """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS stats (
+                owner_id INTEGER NOT NULL,
+                client_id INTEGER NOT NULL,
+                day TEXT NOT NULL,
+                messages INTEGER NOT NULL DEFAULT 0,
+                leads INTEGER NOT NULL DEFAULT 0,
+                unresolved INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (owner_id, client_id, day)
             )
         """)
         columns = [
@@ -569,6 +646,91 @@ def delete_client(client_id):
         db.execute("DELETE FROM messages WHERE client_id = ?", (client_id,))
         db.execute("DELETE FROM clients WHERE id = ?", (client_id,))
         db.commit()
+
+
+def today_tashkent():
+    return datetime.now(TASHKENT_TZ).strftime("%Y-%m-%d")
+
+
+def save_lead(client_id, owner_id, chat_id, name, phone, details):
+    name = (name or "").strip()[:120]
+    phone = (phone or "").strip()[:40]
+    details = (details or "").strip()[:1500]
+    with db_session() as db:
+        cursor = db.execute(
+            "INSERT INTO leads "
+            "(client_id, owner_id, chat_id, name, phone, details) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (client_id, owner_id, chat_id, name, phone, details)
+        )
+        return cursor.lastrowid
+
+
+def get_recent_leads(owner_id, limit=10):
+    with db_connect() as db:
+        return db.execute(
+            "SELECT l.name, l.phone, l.details, l.created_at, c.bot_name "
+            "FROM leads l LEFT JOIN clients c ON c.id = l.client_id "
+            "WHERE l.owner_id = ? ORDER BY l.id DESC LIMIT ?",
+            (owner_id, limit)
+        ).fetchall()
+
+
+def count_leads(owner_id):
+    with db_connect() as db:
+        row = db.execute(
+            "SELECT COUNT(*) FROM leads WHERE owner_id = ?", (owner_id,)
+        ).fetchone()
+    return row[0] if row else 0
+
+
+def bump_stat(owner_id, client_id, field):
+    """Kunlik statistikani oshiradi: messages / leads / unresolved."""
+    if field not in ("messages", "leads", "unresolved"):
+        return
+    day = today_tashkent()
+    try:
+        with db_session() as db:
+            db.execute(
+                "INSERT OR IGNORE INTO stats "
+                "(owner_id, client_id, day, messages, leads, unresolved) "
+                "VALUES (?, ?, ?, 0, 0, 0)",
+                (owner_id, client_id, day)
+            )
+            db.execute(
+                f"UPDATE stats SET {field} = {field} + 1 "
+                "WHERE owner_id = ? AND client_id = ? AND day = ?",
+                (owner_id, client_id, day)
+            )
+    except Exception as error:
+        print("Statistika xatosi:", client_id, error)
+
+
+def get_day_stats(owner_id, day):
+    with db_connect() as db:
+        return db.execute(
+            "SELECT s.client_id, s.messages, s.leads, s.unresolved, "
+            "c.bot_name FROM stats s "
+            "LEFT JOIN clients c ON c.id = s.client_id "
+            "WHERE s.owner_id = ? AND s.day = ? ORDER BY s.client_id",
+            (owner_id, day)
+        ).fetchall()
+
+
+def meta_get(key):
+    with db_connect() as db:
+        row = db.execute(
+            "SELECT value FROM meta WHERE key = ?", (key,)
+        ).fetchone()
+    return row[0] if row else None
+
+
+def meta_set(key, value):
+    with db_session() as db:
+        db.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+            (key, value)
+        )
 
 
 @contextmanager
@@ -878,6 +1040,28 @@ def customer_bot_worker(data):
             except Exception as error:
                 print("Egasiga xabar yuborib bo'lmadi:", client_id, error)
 
+        def notify_lead(message, name, phone, details):
+            try:
+                user = message.from_user
+                full_name = " ".join(
+                    part for part in [user.first_name, user.last_name] if part
+                ) or "Noma'lum"
+                username = f"@{user.username}" if user.username else "yo'q"
+                stamp = datetime.now(TASHKENT_TZ).strftime("%d.%m.%Y %H:%M")
+                text = (
+                    f"🛒 <b>{html.escape(bot_name)}</b> — yangi buyurtma!\n\n"
+                    f"👤 Ism: <b>{html.escape(name or full_name)}</b>\n"
+                    f"📞 Telefon: <b>{html.escape(phone)}</b>\n"
+                    f"📝 Tafsilot: {html.escape(details or '—')}\n\n"
+                    f"💬 Mijoz: <a href=\"tg://user?id={user.id}\">"
+                    f"{html.escape(full_name)}</a> "
+                    f"({html.escape(username)})\n"
+                    f"🕐 {stamp}"
+                )
+                main_bot.send_message(owner_id, text, parse_mode="HTML")
+            except Exception as error:
+                print("Buyurtma xabarini yuborib bo'lmadi:", client_id, error)
+
         billing_notice = {"at": 0.0}
 
         def notify_billing(reason, info):
@@ -957,12 +1141,93 @@ def customer_bot_worker(data):
                             "egasiga bog'lanishga yo'naltir.\n\n" + knowledge
                         )
                     })
+                request_messages = [*messages, *history]
                 response = ai.chat.completions.create(
                     model=MODEL,
-                    messages=[*messages, *history],
-                    max_tokens=bot_type["tokens"]
+                    messages=request_messages,
+                    max_tokens=bot_type["tokens"],
+                    tools=[LEAD_TOOL],
+                    tool_choice="auto"
                 )
-                result = response.choices[0].message.content or ""
+                reply = response.choices[0].message
+                lead_saved = False
+
+                if reply.tool_calls:
+                    tool_results = []
+                    for call in reply.tool_calls:
+                        function_name = call.function.name
+                        if function_name == "save_lead":
+                            try:
+                                args = json.loads(
+                                    call.function.arguments or "{}"
+                                )
+                            except (ValueError, TypeError):
+                                args = {}
+                            lead_name = str(args.get("name") or "").strip()
+                            lead_phone = str(args.get("phone") or "").strip()
+                            lead_details = str(
+                                args.get("details") or ""
+                            ).strip()
+                            if lead_phone and (lead_name or lead_details):
+                                save_lead(
+                                    client_id, owner_id, chat_id,
+                                    lead_name, lead_phone, lead_details
+                                )
+                                bump_stat(owner_id, client_id, "leads")
+                                notify_lead(
+                                    message, lead_name, lead_phone,
+                                    lead_details
+                                )
+                                lead_saved = True
+                                content = "Buyurtma egasiga yuborildi."
+                            else:
+                                content = (
+                                    "Ma'lumot to'liq emas: ism, telefon va "
+                                    "tafsilotlarni so'rab oling."
+                                )
+                        else:
+                            content = "Bunday funksiya mavjud emas."
+                        tool_results.append({
+                            "role": "tool",
+                            "tool_call_id": call.id,
+                            "content": content
+                        })
+
+                    assistant_call = {
+                        "role": "assistant",
+                        "content": reply.content or None,
+                        "tool_calls": [
+                            {
+                                "id": call.id,
+                                "type": "function",
+                                "function": {
+                                    "name": call.function.name,
+                                    "arguments": call.function.arguments
+                                }
+                            }
+                            for call in reply.tool_calls
+                        ]
+                    }
+                    try:
+                        followup = ai.chat.completions.create(
+                            model=MODEL,
+                            messages=[
+                                *request_messages, assistant_call,
+                                *tool_results
+                            ],
+                            max_tokens=bot_type["tokens"]
+                        )
+                        result = followup.choices[0].message.content or ""
+                    except Exception as followup_error:
+                        print("AI davom xatosi:", client_id, followup_error)
+                        result = (
+                            "Buyurtmangiz qabul qilindi. Tez orada siz bilan "
+                            "bog'lanamiz."
+                            if lead_saved else ""
+                        )
+                else:
+                    result = reply.content or ""
+
                 needs_owner = OWNER_MARKER in result
                 result = result.replace(OWNER_MARKER, "").strip()
                 if not result:
@@ -970,7 +1235,9 @@ def customer_bot_worker(data):
                 save_message(client_id, chat_id, "user", question)
                 save_message(client_id, chat_id, "assistant", result)
                 customer_bot.reply_to(message, result)
-                if needs_owner and notify_enabled:
+                bump_stat(owner_id, client_id, "messages")
+                if needs_owner and notify_enabled and not lead_saved:
+                    bump_stat(owner_id, client_id, "unresolved")
                     notify_owner(message, question, result)
             except Exception as error:
                 print("AI xatolik:", client_id, error)
@@ -1160,6 +1427,7 @@ def setup_menu_commands():
             types.BotCommand("start", "Tizimni ishga tushirish"),
             types.BotCommand("newbot", "Yangi AI-bot yaratish"),
             types.BotCommand("mybots", "Mening botlarim"),
+            types.BotCommand("buyurtmalar", "So'nggi buyurtmalar"),
             types.BotCommand("tarif", "Tarif va limitlar"),
             types.BotCommand("tolov", "Narxlar va to'lov"),
             types.BotCommand("cancel", "Jarayonni bekor qilish"),
@@ -1176,6 +1444,9 @@ def main_keyboard():
     ))
     keyboard.add(types.InlineKeyboardButton(
         "📋 Mening botlarim", callback_data="my_bots"
+    ))
+    keyboard.add(types.InlineKeyboardButton(
+        "🛒 Buyurtmalar", callback_data="show_leads"
     ))
     keyboard.add(types.InlineKeyboardButton(
         "💳 Tarif va to'lov", callback_data="show_tarif"
@@ -1335,6 +1606,7 @@ def help_command(message):
         "/start - Tizimni ishga tushirish\n"
         "/newbot - Yangi AI-bot yaratish\n"
         "/mybots - Mening botlarim\n"
+        "/buyurtmalar - So'nggi buyurtmalar\n"
         "/tarif - Tarif va limitlar\n"
         "/tolov - Tariflar narxi va to'lov\n"
         "/cancel - Jarayonni bekor qilish",
@@ -1350,6 +1622,43 @@ def newbot_command(message):
 @main_bot.message_handler(commands=["mybots"])
 def mybots_command(message):
     show_my_bots(message.chat.id, message.from_user.id)
+
+
+def fmt_lead_time(value):
+    try:
+        moment = datetime.strptime(value, "%Y-%m-%d %H:%M:%S")
+        moment = moment.replace(tzinfo=timezone.utc).astimezone(TASHKENT_TZ)
+        return moment.strftime("%d.%m %H:%M")
+    except (ValueError, TypeError):
+        return ""
+
+
+def leads_text(owner_id):
+    rows = get_recent_leads(owner_id, 10)
+    total = count_leads(owner_id)
+    if not rows:
+        return (
+            "🛒 **Buyurtmalar**\n\n"
+            "Hozircha buyurtma yo'q. Mijozlar botda buyurtma berganida "
+            "shu yerda ko'rinadi va sizga darhol xabar keladi."
+        )
+    lines = [f"🛒 **Buyurtmalar** — jami {total} ta\n"]
+    for name, phone, details, created_at, bot_name in rows:
+        display_name = name if name else "Noma'lum"
+        display_bot = bot_name if bot_name else "Bot"
+        lines.append(
+            f"👤 {md_escape(display_name)} · {md_escape(phone)}\n"
+            f"🤖 {md_escape(display_bot)} · {fmt_lead_time(created_at)}\n"
+            f"📝 {md_escape((details or '—')[:220])}"
+        )
+    if total > len(rows):
+        lines.append(f"\nKo'rsatilgan: oxirgi {len(rows)} ta.")
+    return "\n\n".join(lines)
+
+
+@main_bot.message_handler(commands=["buyurtmalar"])
+def leads_command(message):
+    main_bot.send_message(message.chat.id, leads_text(message.from_user.id))
 
 
 def is_admin(user_id):
@@ -1630,6 +1939,27 @@ def my_bots(call):
         except Exception as error:
             print("Botlar ro'yxatini yangilashda xatolik:", error)
     show_my_bots(call.message.chat.id, user_id)
+
+
+@main_bot.callback_query_handler(
+    func=lambda call: call.data == "show_leads"
+)
+def show_leads(call):
+    main_bot.answer_callback_query(call.id)
+    try:
+        main_bot.edit_message_text(
+            leads_text(call.from_user.id),
+            call.message.chat.id,
+            call.message.message_id,
+            reply_markup=main_keyboard()
+        )
+    except Exception as error:
+        print("Buyurtmalarni ko'rsatishda xatolik:", error)
+        main_bot.send_message(
+            call.message.chat.id,
+            leads_text(call.from_user.id),
+            reply_markup=main_keyboard()
+        )
 
 
 @main_bot.callback_query_handler(
@@ -2434,6 +2764,71 @@ def start_landing_server():
 
 
 # ==========================================
+# 10.1. KUNLIK HISOBOT
+# ==========================================
+
+def send_daily_report(owner_id, day):
+    rows = get_day_stats(owner_id, day)
+    total_messages = sum(row[1] for row in rows)
+    total_leads = sum(row[2] for row in rows)
+    total_unresolved = sum(row[3] for row in rows)
+    label = datetime.strptime(day, "%Y-%m-%d").strftime("%d.%m.%Y")
+
+    if not rows or (total_messages == 0 and total_leads == 0):
+        text = (
+            f"📊 <b>Kunlik hisobot</b> — {label}\n\n"
+            "Bugun botlaringizga yangi xabar kelmadi."
+        )
+    else:
+        parts = [f"📊 <b>Kunlik hisobot</b> — {label}"]
+        for _client_id, messages, leads, unresolved, bot_name in rows:
+            if messages == 0 and leads == 0 and unresolved == 0:
+                continue
+            name = html.escape(bot_name or "Bot")
+            line = f"{messages} xabar"
+            if leads:
+                line += f" · <b>{leads} buyurtma</b>"
+            if unresolved:
+                line += f" · {unresolved} savol sizga uzatildi"
+            parts.append(f"🤖 <b>{name}</b>\n{line}")
+        parts.append(
+            f"Jami: {total_messages} xabar, {total_leads} buyurtma, "
+            f"{total_unresolved} uzatilgan savol."
+        )
+        text = "\n\n".join(parts)
+
+    main_bot.send_message(owner_id, text, parse_mode="HTML")
+
+
+def daily_report_loop():
+    """Har kuni 21:00 (Toshkent) da egalarga kunlik hisobot yuboradi."""
+    while True:
+        try:
+            now = datetime.now(TASHKENT_TZ)
+            if now.hour >= REPORT_HOUR:
+                day = now.strftime("%Y-%m-%d")
+                with db_connect() as db:
+                    owners = [
+                        row[0] for row in db.execute(
+                            "SELECT DISTINCT owner_id FROM clients"
+                        ).fetchall()
+                    ]
+                for owner_id in owners:
+                    key = f"report:{owner_id}:{day}"
+                    if meta_get(key):
+                        continue
+                    try:
+                        send_daily_report(owner_id, day)
+                    except Exception as error:
+                        print("Hisobot yuborilmadi:", owner_id, error)
+                        continue
+                    meta_set(key, "1")
+        except Exception as error:
+            print("Kunlik hisobot sikli xatosi:", error)
+        time.sleep(60)
+
+
+# ==========================================
 # 11. ISHGA TUSHIRISH
 # ==========================================
 
@@ -2443,6 +2838,7 @@ if __name__ == "__main__":
     setup_menu_commands()
     start_landing_server()
     threading.Thread(target=apply_logo_to_existing, daemon=True).start()
+    threading.Thread(target=daily_report_loop, daemon=True).start()
     print("DB:", os.path.abspath(DB_NAME), "botlar:", len(get_clients()))
     print("ALTRON AI ISHGA TUSHDI!")
     while True:

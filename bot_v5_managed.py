@@ -1795,13 +1795,68 @@ def finish_creation(user_id):
 
 
 # ==========================================
-# 10. ISHGA TUSHIRISH
+# 10. LANDING SAHIFASI (HTTP)
+# ==========================================
+
+LANDING_PATHS = [
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docs", "index.html"),
+    os.path.join(os.getcwd(), "docs", "index.html"),
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "landing.html"),
+]
+
+
+def _landing_html():
+    for path in LANDING_PATHS:
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                return handle.read()
+        except OSError:
+            continue
+    return ("<!DOCTYPE html><html lang='uz'><head><meta charset='utf-8'>"
+            "<title>ALTron AI</title></head><body style='font-family:sans-serif'>"
+            "<h1>ALTron AI</h1><p>Biznesingiz uchun AI bot — "
+            "<a href='https://t.me/Altron_Abdulhadiy_bot'>Telegramda boshlash</a>"
+            "</p></body></html>")
+
+
+def start_landing_server():
+    port = int(os.environ.get("PORT") or 8080)
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class LandingHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path not in ("/", "/index.html"):
+                self.send_response(404)
+                self.end_headers()
+                return
+            body = _landing_html().encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "public, max-age=300")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    try:
+        server = ThreadingHTTPServer(("0.0.0.0", port), LandingHandler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        print("Landing server:", port)
+    except OSError as error:
+        print("Landing server ishga tushmadi:", error)
+
+
+# ==========================================
+# 11. ISHGA TUSHIRISH
 # ==========================================
 
 if __name__ == "__main__":
     init_db()
     restore_bots()
     setup_menu_commands()
+    start_landing_server()
     print("DB:", os.path.abspath(DB_NAME), "botlar:", len(get_clients()))
     print("ALTRON AI ISHGA TUSHDI!")
     while True:

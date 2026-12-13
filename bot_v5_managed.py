@@ -42,7 +42,7 @@ LOGO_PATH = os.path.join(BASE_DIR, "logo.jpg")
 OWNER_MARKER = "[[OWNER]]"
 RATE_LIMIT_COUNT = 10
 RATE_LIMIT_SECONDS = 60
-WELCOME_DEDUPE_SECONDS = 60
+GREET_DEDUPE_SECONDS = 5
 MAX_QUESTION_LENGTH = 2000
 HISTORY_LIMIT = 10
 HISTORY_KEEP = 40
@@ -1091,22 +1091,25 @@ def customer_bot_worker(data):
             except Exception as error:
                 print("Limit xabarini yuborib bo'lmadi:", client_id, error)
 
-        welcome_seen = {}
-
         @customer_bot.message_handler(commands=["start"])
         def welcome(message):
-            # Ketma-ket bosilgan /start uchun bir marta salomlashamiz.
-            now = time.time()
-            with recent_lock:
-                last = welcome_seen.get(message.chat.id, 0)
-                if now - last < WELCOME_DEDUPE_SECONDS:
-                    return
-                welcome_seen[message.chat.id] = now
+            # Yaratish paytida bot o'zi salomlagan bo'lsa, ketma-ket /start
+            # uchun ikkinchi marta salomlashmaymiz.
+            key = f"greeted:{client_id}:{message.chat.id}"
+            last = meta_get(key)
+            if last:
+                try:
+                    if time.time() - int(last) < GREET_DEDUPE_SECONDS:
+                        print("Start takroran:", bot_name, message.chat.id)
+                        return
+                except ValueError:
+                    pass
             text = bot_type["welcome"].format(name=bot_name)
             info = plan_info(owner_id)
             if info["is_trial"]:
                 text += "\n\n🧪 Sinov rejimi — Altron AI"
             customer_bot.reply_to(message, text)
+            meta_set(key, str(int(time.time())))
 
         @customer_bot.message_handler(commands=["reset"])
         def reset_history(message):
@@ -2678,6 +2681,27 @@ def legacy_api_choice(call):
 # 9. BOTNI SAQLASH VA YAKUNLASH
 # ==========================================
 
+def send_first_hello(token, client_id, user_id, bot_name, type_key):
+    """Yangi bot egasini o'zi salomlaydi.
+
+    Managed Bots'da botni yaratgan /start yangi bot navbatiga tushmay
+    qoladi — birinchi javob yo'qolmasligi uchun salomlashuvni o'zimiz
+    yuboramiz. Allaqachon salomlashilgan bo'lsa, takrorlamaymiz.
+    """
+    time.sleep(3)
+    key = f"greeted:{client_id}:{user_id}"
+    if meta_get(key):
+        return
+    try:
+        hello_bot = telebot.TeleBot(token)
+        text = get_type(type_key)["welcome"].format(name=bot_name)
+        hello_bot.send_message(user_id, text)
+        meta_set(key, str(int(time.time())))
+        print("Birinchi salomlashuv yuborildi:", client_id)
+    except Exception as error:
+        print("Birinchi salomlashuv yuborilmadi:", client_id, error)
+
+
 def finish_creation(user_id):
     state = user_states.get(user_id)
     if not state:
@@ -2690,6 +2714,14 @@ def finish_creation(user_id):
             item for item in get_clients() if item[0] == client_id
         )
         start_customer_bot(client)
+        threading.Thread(
+            target=send_first_hello,
+            args=(
+                state["token"], client_id, user_id, client[2],
+                state.get("bot_type") or DEFAULT_TYPE
+            ),
+            daemon=True
+        ).start()
 
         # Logotip va tavsifni bot yaratilishi bilan birga o'rnatamiz.
         threading.Thread(
@@ -2708,7 +2740,8 @@ def finish_creation(user_id):
             f"Turi: {type_title}\n\n"
             "Logotip, salomlashuv va buyurtma bildirishnomalari "
             "avtomatik sozlandi — qo'shimcha hech narsa qilish shart emas.\n\n"
-            "Yangi botingizga kirib /start yuboring va sinab ko'ring.\n"
+            "Botingizga o'ting — u sizni o'zi salomlaydi, so'ng "
+            "savolingizni yozib sinab ko'ring.\n"
             "Botlaringiz: /mybots"
         )
     except sqlite3.IntegrityError:

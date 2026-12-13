@@ -819,6 +819,9 @@ def plan_info(owner_id):
 
 def can_create_bot(owner_id):
     """Yangi bot yaratish mumkinmi — (yes/no, sabab)."""
+    if owner_id in ADMIN_IDS:
+        # Platforma egasi va jamoasi limitga tushmaydi.
+        return True, ""
     info = plan_info(owner_id)
     if not info["active"]:
         return False, (
@@ -909,10 +912,11 @@ def plan_status_text(owner_id):
         )
     else:
         messages_text = f"{info['msg_count']} (cheklanmagan)"
+    bots_limit = "∞" if owner_id in ADMIN_IDS else info["bots"]
     return (
         f"Tarif: {info['title']} ({state})\n"
         f"Amal qiladi: {until_text} gacha\n"
-        f"Botlar: {len(get_user_clients(owner_id))}/{info['bots']}\n"
+        f"Botlar: {len(get_user_clients(owner_id))}/{bots_limit}\n"
         f"Shu oyda xabarlar: {messages_text}"
     )
 

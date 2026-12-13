@@ -5,6 +5,7 @@ import random
 import re
 import sqlite3
 import string
+import tempfile
 import threading
 import time
 import unicodedata
@@ -977,6 +978,25 @@ def clear_history(client_id, chat_id):
 # 4. MIJOZ BOTINI ISHGA TUSHIRISH
 # ==========================================
 
+def transcribe_voice(ai, path):
+    """Ovozli xabarni matnga o'giradi (avval aniqroq model, keyin zaxira)."""
+    with open(path, "rb") as handle:
+        try:
+            result = ai.audio.transcriptions.create(
+                model="gpt-4o-mini-transcribe", file=handle
+            )
+            text = (getattr(result, "text", "") or "").strip()
+            if text:
+                return text
+        except Exception as error:
+            print("Transkripsiya (mini) xatosi:", error)
+        handle.seek(0)
+        result = ai.audio.transcriptions.create(
+            model="whisper-1", file=handle
+        )
+        return (getattr(result, "text", "") or "").strip()
+
+
 def customer_bot_worker(data):
     client_id = data[0]
     try:
@@ -1116,13 +1136,11 @@ def customer_bot_worker(data):
             clear_history(client_id, message.chat.id)
             customer_bot.reply_to(message, "Suhbat tarixi tozalandi.")
 
-        @customer_bot.message_handler(content_types=["text"])
-        def answer(message):
+        def handle_question(message, question):
             chat_id = message.chat.id
-            question = (message.text or "").strip()
+            question = (question or "").strip()
             if not question:
                 return
-            print("Xabar:", bot_name, chat_id, question[:80])
             question = question[:MAX_QUESTION_LENGTH]
             rate = check_rate(chat_id)
             if rate == "warn":
@@ -1263,6 +1281,59 @@ def customer_bot_worker(data):
                     message,
                     "Texnik xatolik yuz berdi. Keyinroq urinib ko'ring."
                 )
+
+        @customer_bot.message_handler(content_types=["text"])
+        def answer(message):
+            question = (message.text or "").strip()
+            if not question:
+                return
+            print("Xabar:", bot_name, message.chat.id, question[:80])
+            handle_question(message, question)
+
+        @customer_bot.message_handler(content_types=["voice"])
+        def voice_answer(message):
+            chat_id = message.chat.id
+            duration = getattr(message.voice, "duration", 0) or 0
+            if duration > 120:
+                customer_bot.reply_to(
+                    message,
+                    "Ovozli xabar juda uzun. Iltimos, qisqaroq qilib "
+                    "yuboring yoki yozib yozing."
+                )
+                return
+            tmp_path = None
+            try:
+                file_info = customer_bot.get_file(message.voice.file_id)
+                suffix = os.path.splitext(file_info.file_path)[1] or ".oga"
+                tmp_path = os.path.join(
+                    tempfile.gettempdir(),
+                    f"voice_{client_id}_{chat_id}_{int(time.time())}{suffix}"
+                )
+                with open(tmp_path, "wb") as handle:
+                    customer_bot.download_file(file_info.file_path, handle)
+                text = transcribe_voice(ai, tmp_path)
+            except Exception as error:
+                print("Ovozli xabar xatosi:", client_id, error)
+                customer_bot.reply_to(
+                    message,
+                    "Ovozli xabarni eshitib bo'lmadi. Iltimos, yozib "
+                    "yuboring."
+                )
+                return
+            finally:
+                if tmp_path and os.path.exists(tmp_path):
+                    try:
+                        os.remove(tmp_path)
+                    except OSError:
+                        pass
+            if not text:
+                customer_bot.reply_to(
+                    message,
+                    "Ovozli xabarni tushunolmadim. Iltimos, yozib yuboring."
+                )
+                return
+            print("Ovoz:", bot_name, chat_id, text[:80])
+            handle_question(message, text)
 
         print("Mijoz boti ishga tushdi:", bot_name, f"({type_key})")
         customer_bot.infinity_polling(

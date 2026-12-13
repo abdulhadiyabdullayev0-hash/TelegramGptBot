@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ALTron AI — biznesingiz uchun AI bot, 5 daqiqada</title>
+<meta name="description" content="Telegramda o'z AI botingizni 5 daqiqada yarating. Mijozlarga kechayu kunduz javob beradi, buyurtmalarni qabul qiladi. Oyiga 250 000 so'm, 7 kun bepul.">
+<meta property="og:title" content="ALTron AI — biznesingiz uchun AI bot">
+<meta property="og:description" content="Mijozlarga 24/7 javob beradigan Telegram bot. 5 daqiqada sozlanadi, 7 kun bepul.">
+<meta property="og:type" content="website">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='24' fill='%237c5cff'/><text x='50' y='68' font-size='52' text-anchor='middle' fill='white' font-family='Arial'>A</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#070a14;
+    --bg-soft:#0c1120;
+    --card:rgba(255,255,255,.045);
+    --border:rgba(255,255,255,.09);
+    --text:#eef1f8;
+    --muted:#9aa3b8;
+    --violet:#7c5cff;
+    --cyan:#3ddad7;
+    --grad:linear-gradient(120deg,#7c5cff 0%,#b45cff 45%,#3ddad7 100%);
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    font-family:'Inter',system-ui,-apple-system,'Segoe UI',sans-serif;
+    background:var(--bg);color:var(--text);line-height:1.6;
+    -webkit-font-smoothing:antialiased;overflow-x:hidden;
+  }
+  a{color:inherit;text-decoration:none}
+  .wrap{width:min(1120px,92%);margin:0 auto}
+
+  /* ambient glow */
+  .glow{position:fixed;border-radius:50%;filter:blur(120px);opacity:.35;pointer-events:none;z-index:0}
+  .glow.one{width:560px;height:560px;background:#5b3cff;top:-220px;right:-160px}
+  .glow.two{width:460px;height:460px;background:#0e6f6c;bottom:-260px;left:-180px;opacity:.25}
+
+  header{position:relative;z-index:2;padding:22px 0}
+  .nav{display:flex;align-items:center;justify-content:space-between}
+  .logo{display:flex;align-items:center;gap:10px;font-weight:800;letter-spacing:.3px;font-size:19px}
+  .logo-mark{
+    width:36px;height:36px;border-radius:11px;background:var(--grad);
+    display:grid;place-items:center;font-size:19px;color:#fff;
+    box-shadow:0 8px 28px rgba(124,92,255,.45);
+  }
+  .nav a.cta-small{
+    font-size:14px;font-weight:600;padding:9px 18px;border-radius:999px;
+    border:1px solid var(--border);background:rgba(255,255,255,.04);
+    transition:.2s;
+  }
+  .nav a.cta-small:hover{background:rgba(255,255,255,.1)}
+
+  main{position:relative;z-index:2}
+  .hero{padding:72px 0 40px;text-align:center}
+  .pill{
+    display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:600;
+    color:#cfc6ff;background:rgba(124,92,255,.12);border:1px solid rgba(124,92,255,.35);
+    padding:7px 15px;border-radius:999px;margin-bottom:26px;
+  }
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--cyan);box-shadow:0 0 10px var(--cyan)}
+  h1{
+    font-size:clamp(34px,6vw,64px);line-height:1.08;font-weight:800;
+    letter-spacing:-1.5px;max-width:900px;margin:0 auto;
+  }
+  .grad-text{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .sub{
+    color:var(--muted);font-size:clamp(16px,2.2vw,19px);max-width:640px;
+    margin:24px auto 0;
+  }
+  .buttons{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;margin-top:36px}
+  .btn{
+    display:inline-flex;align-items:center;gap:10px;font-weight:700;font-size:16px;
+    padding:16px 30px;border-radius:16px;transition:transform .18s,box-shadow .18s;
+  }
+  .btn-primary{background:var(--grad);color:#fff;box-shadow:0 14px 40px rgba(124,92,255,.42)}
+  .btn-primary:hover{transform:translateY(-2px);box-shadow:0 20px 50px rgba(124,92,255,.55)}
+  .btn-ghost{border:1px solid var(--border);background:rgba(255,255,255,.04);color:var(--text)}
+  .btn-ghost:hover{background:rgba(255,255,255,.09)}
+  .tiny{color:var(--muted);font-size:13.5px;margin-top:18px}
+
+  /* chat mock */
+  .chat-demo{
+    margin:64px auto 0;width:min(400px,100%);
+    background:linear-gradient(180deg,rgba(255,255,255,.06),rgba(255,255,255,.02));
+    border:1px solid var(--border);border-radius:28px;padding:18px;
+    box-shadow:0 40px 90px rgba(0,0,0,.55);
+  }
+  .chat-head{display:flex;align-items:center;gap:12px;padding:4px 6px 16px;border-bottom:1px solid var(--border)}
+  .avatar{width:40px;height:40px;border-radius:50%;background:var(--grad);display:grid;place-items:center;font-weight:800;color:#fff}
+  .chat-head b{font-size:15px;display:block}
+  .chat-head span{font-size:12.5px;color:var(--cyan)}
+  .bubble{
+    max-width:86%;padding:11px 15px;border-radius:16px;font-size:14.5px;margin-top:12px;
+    background:rgba(255,255,255,.07);border-bottom-left-radius:6px;
+  }
+  .bubble.me{margin-left:auto;background:rgba(124,92,255,.28);border-bottom-left-radius:16px;border-bottom-right-radius:6px}
+  .bubble.typing{display:inline-flex;gap:5px;align-items:center}
+  .bubble.typing i{width:6px;height:6px;border-radius:50%;background:var(--muted);animation:blink 1.2s infinite}
+  .bubble.typing i:nth-child(2){animation-delay:.2s}
+  .bubble.typing i:nth-child(3){animation-delay:.4s}
+  @keyframes blink{0%,80%,100%{opacity:.25}40%{opacity:1}}
+
+  section{padding:96px 0}
+  .sec-head{text-align:center;max-width:680px;margin:0 auto 54px}
+  .kicker{font-size:13px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:#a795ff;margin-bottom:14px}
+  h2{font-size:clamp(28px,4vw,42px);font-weight:800;letter-spacing:-.8px;line-height:1.15}
+  .sec-head p{color:var(--muted);margin-top:16px;font-size:16.5px}
+
+  .grid{display:grid;gap:18px}
+  .g3{grid-template-columns:repeat(3,1fr)}
+  .card{
+    background:var(--card);border:1px solid var(--border);border-radius:22px;padding:28px 24px;
+    transition:.22s;position:relative;overflow:hidden;
+  }
+  .card:hover{transform:translateY(-4px);background:rgba(255,255,255,.07);border-color:rgba(124,92,255,.35)}
+  .ico{
+    width:46px;height:46px;border-radius:14px;display:grid;place-items:center;font-size:22px;
+    background:rgba(124,92,255,.14);border:1px solid rgba(124,92,255,.3);margin-bottom:18px;
+  }
+  .card h3{font-size:18px;font-weight:700;margin-bottom:8px}
+  .card p{color:var(--muted);font-size:14.8px}
+
+  .steps{counter-reset:s;display:grid;gap:16px;grid-template-columns:repeat(4,1fr)}
+  .step{
+    background:var(--card);border:1px solid var(--border);border-radius:20px;padding:26px 22px;position:relative;
+  }
+  .step:before{
+    counter-increment:s;content:"0" counter(s);
+    font-size:13px;font-weight:800;letter-spacing:1px;color:var(--violet);
+    display:block;margin-bottom:14px;
+  }
+  .step h3{font-size:16.5px;margin-bottom:6px}
+  .step p{color:var(--muted);font-size:14px}
+
+  .chips{display:flex;flex-wrap:wrap;gap:12px;justify-content:center}
+  .chip{
+    padding:11px 20px;border-radius:999px;border:1px solid var(--border);
+    background:rgba(255,255,255,.04);font-size:14.5px;font-weight:500;color:#d9def0;
+  }
+
+  /* pricing */
+  .price-wrap{display:grid;grid-template-columns:1.1fr .9fr;gap:20px;align-items:stretch}
+  .price-card{
+    background:linear-gradient(165deg,rgba(124,92,255,.18),rgba(20,24,40,.9));
+    border:1px solid rgba(124,92,255,.4);border-radius:28px;padding:40px 36px;position:relative;
+    box-shadow:0 30px 80px rgba(124,92,255,.18);
+  }
+  .price-card .badge{
+    position:absolute;top:22px;right:22px;font-size:12px;font-weight:700;
+    background:var(--grad);padding:6px 13px;border-radius:999px;color:#fff;
+  }
+  .price-card h3{font-size:15px;letter-spacing:2px;text-transform:uppercase;color:#bdb0ff;font-weight:700}
+  .amount{display:flex;align-items:flex-end;gap:10px;margin:18px 0 6px}
+  .amount b{font-size:52px;font-weight:800;letter-spacing:-2px;line-height:1}
+  .amount span{color:var(--muted);font-size:15px;padding-bottom:8px}
+  .incl{list-style:none;margin:26px 0 30px;display:grid;gap:13px}
+  .incl li{display:flex;gap:11px;font-size:15.2px;color:#dfe4f2}
+  .incl li:before{content:"✓";color:var(--cyan);font-weight:800}
+  .price-card .btn{width:100%;justify-content:center}
+  .side-card{
+    background:var(--card);border:1px solid var(--border);border-radius:28px;padding:34px;
+    display:flex;flex-direction:column;gap:18px;justify-content:center;
+  }
+  .side-card h3{font-size:20px}
+  .side-card p{color:var(--muted);font-size:14.8px}
+  .side-card .row{display:flex;gap:12px;align-items:flex-start;font-size:14.8px;color:#dfe4f2}
+  .side-card .row b{color:var(--text)}
+
+  /* faq */
+  .faq{max-width:780px;margin:0 auto;display:grid;gap:12px}
+  details{
+    background:var(--card);border:1px solid var(--border);border-radius:16px;padding:0 22px;
+    transition:.2s;
+  }
+  details[open]{background:rgba(255,255,255,.065);border-color:rgba(124,92,255,.3)}
+  summary{
+    cursor:pointer;list-style:none;padding:20px 0;font-weight:600;font-size:16px;
+    display:flex;justify-content:space-between;align-items:center;gap:16px;
+  }
+  summary::-webkit-details-marker{display:none}
+  summary:after{content:"+";font-size:22px;color:var(--violet);font-weight:400;transition:.2s}
+  details[open] summary:after{transform:rotate(45deg)}
+  details p{color:var(--muted);padding:0 0 20px;font-size:15px}
+
+  /* final cta */
+  .final{
+    text-align:center;border-radius:32px;padding:70px 30px;
+    background:
+      radial-gradient(600px 300px at 50% 0%,rgba(124,92,255,.35),transparent 70%),
+      linear-gradient(180deg,rgba(255,255,255,.05),rgba(255,255,255,.02));
+    border:1px solid rgba(124,92,255,.3);
+  }
+  .final h2{margin-bottom:16px}
+  .final p{color:var(--muted);max-width:520px;margin:0 auto 32px}
+
+  footer{padding:44px 0 60px;color:var(--muted);font-size:14px}
+  .foot{display:flex;justify-content:space-between;gap:18px;flex-wrap:wrap;align-items:center}
+  .foot a:hover{color:var(--text)}
+
+  /* reveal */
+  .reveal{opacity:0;transform:translateY(26px);transition:opacity .7s ease,transform .7s ease}
+  .reveal.in{opacity:1;transform:none}
+
+  @media (max-width:900px){
+    .g3{grid-template-columns:1fr 1fr}
+    .steps{grid-template-columns:1fr 1fr}
+    .price-wrap{grid-template-columns:1fr}
+  }
+  @media (max-width:640px){
+    .hero{padding-top:50px}
+    .g3,.steps{grid-template-columns:1fr}
+    section{padding:72px 0}
+    .amount b{font-size:44px}
+    .price-card{padding:32px 24px}
+    .nav a.cta-small{display:none}
+  }
+</style>
+</head>
+<body>
+<div class="glow one"></div>
+<div class="glow two"></div>
+
+<header>
+  <div class="wrap nav">
+    <div class="logo"><span class="logo-mark">A</span> ALTron AI</div>
+    <a class="cta-small" href="https://t.me/Altron_Abdulhadiy_bot" target="_blank" rel="noopener">Botni ochish →</a>
+  </div>
+</header>
+
+<main>
+  <!-- HERO -->
+  <section class="hero wrap" style="padding-bottom:20px">
+    <div class="pill"><span class="dot"></span> 7 kun bepul · karta so'ralmaydi</div>
+    <h1>Biznesingiz uchun <span class="grad-text">AI bot</span><br>5 daqiqada tayyor</h1>
+    <p class="sub">Telegram botingiz mijozlarga kechayu kunduz javob beradi, narxlar va xizmatlarni tushuntiradi, buyurtmalarni qabul qiladi va har bir muhim so'rovni sizga yetkazadi.</p>
+    <div class="buttons">
+      <a class="btn btn-primary" href="https://t.me/Altron_Abdulhadiy_bot" target="_blank" rel="noopener">🤖 Bepul sinashni boshlash</a>
+      <a class="btn btn-ghost" href="#narx">Tarifni ko'rish</a>
+    </div>
+    <p class="tiny">Sozlash shart emas — turini tanlaysiz, tayyor matnni to'ldirasiz, bo'ldi.</p>
+
+    <div class="chat-demo reveal">
+      <div class="chat-head">
+        <div class="avatar">B</div>
+        <div><b>Bellissimo</b><span>onlayn · 24/7</span></div>
+      </div>
+      <div class="bubble me">Assalomu alaykum! Joy band qilsam bo'ladimi?</div>
+      <div class="bubble">Albatta 😊 Bugun 18:00 va 20:30 ga joy bor. Nechta kishi uchun?</div>
+      <div class="bubble me">4 kishi, 20:30</div>
+      <div class="bubble">Yozib qo'ydim: 4 kishi, bugun 20:30. Ismingizni ayting — tasdiqlash uchun yuboraman ✅</div>
+      <div class="bubble typing"><i></i><i></i><i></i></div>
+    </div>
+  </section>
+
+  <!-- BENEFITS -->
+  <section class="wrap">
+    <div class="sec-head reveal">
+      <div class="kicker">Nega kerak</div>
+      <h2>Mijoz savoliga javob kechiksa — mijoz boshqa joyga ketadi</h2>
+      <p>Bot bir vaqtning o'zida o'nlab mijoz bilan gaplashadi, charchamaydi va hech bir xabarni o'qimsiz qoldirmaydi.</p>
+    </div>
+    <div class="grid g3">
+      <div class="card reveal"><div class="ico">⏱</div><h3>24/7 javob</h3><p>Tunda, dam olish kunlari va bayramlarda ham mijoz javobsiz qolmaydi.</p></div>
+      <div class="card reveal"><div class="ico">💬</div><h3>O'zbek tilida</h3><p>Mijoz qaysi tilda yozsa, shu tilda tabiiy javob beradi.</p></div>
+      <div class="card reveal"><div class="ico">📩</div><h3>Buyurtma sizga</h3><p>Mijoz buyurtma bermoqchi bo'lsa, bot darhol sizga xabar yuboradi.</p></div>
+      <div class="card reveal"><div class="ico">⚡</div><h3>5 daqiqada</h3><p>Tayyor shablonlar — biznesingizga mosini tanlab, matnni to'ldirasiz.</p></div>
+      <div class="card reveal"><div class="ico">📈</div><h3>Ko'proq mijoz</h3><p>Tez javob — ko'proq buyurtma. Bot savdoni siz uchun ushlab turadi.</p></div>
+      <div class="card reveal"><div class="ico">🔒</div><h3>Ma'lumot sizda</h3><p>Bot faqat siz bergan ma'lumot asosida javob beradi, o'zidan to'qimaydi.</p></div>
+    </div>
+  </section>
+
+  <!-- HOW -->
+  <section class="wrap">
+    <div class="sec-head reveal">
+      <div class="kicker">Qanday ishlaydi</div>
+      <h2>To'rt qadam — va bot ishga tushadi</h2>
+    </div>
+    <div class="steps">
+      <div class="step reveal"><h3>Turini tanlang</h3><p>Restoran, salon, klinika, do'kon yoki o'quv markazi.</p></div>
+      <div class="step reveal"><h3>Nom bering</h3><p>Mijozlar ko'radigan qisqa va esda qoladigan nom.</p></div>
+      <div class="step reveal"><h3>Matnni to'ldiring</h3><p>Tayyor shablonni o'zingizga moslab tahrirlaysiz.</p></div>
+      <div class="step reveal"><h3>Botni yarating</h3><p>Telegram bir bosishda bot yaratadi — token ko'chirish shart emas.</p></div>
+    </div>
+    <div class="chips" style="margin-top:28px">
+      <span class="chip">🍽 Restoran</span>
+      <span class="chip">💅 Salon</span>
+      <span class="chip">🏥 Klinika</span>
+      <span class="chip">🛍 Do'kon</span>
+      <span class="chip">🎓 O'quv markazi</span>
+      <span class="chip">🔧 Xizmat ko'rsatish</span>
+    </div>
+  </section>
+
+  <!-- PRICING -->
+  <section class="wrap" id="narx">
+    <div class="sec-head reveal">
+      <div class="kicker">Narx</div>
+      <h2>Bitta tarif. Yashirin to'lovlar yo'q</h2>
+      <p>Xabarlar soni cheklanmagan — mijozlar qancha yozsa ham, narx o'zgarmaydi.</p>
+    </div>
+    <div class="price-wrap">
+      <div class="price-card reveal">
+        <span class="badge">7 kun bepul</span>
+        <h3>Standart</h3>
+        <div class="amount"><b>250 000</b><span>so'm / oy</span></div>
+        <ul class="incl">
+          <li>3 ta bot — har biri alohida biznes uchun</li>
+          <li>Mijozlarga cheksiz javob</li>
+          <li>Buyurtma va so'rovlar sizga darhol</li>
+          <li>O'zbek va rus tilida muloqot</li>
+          <li>Yillik to'lovda 2 oy bepul</li>
+        </ul>
+        <a class="btn btn-primary" href="https://t.me/Altron_Abdulhadiy_bot" target="_blank" rel="noopener">Bepul boshlash</a>
+      </div>
+      <div class="side-card reveal">
+        <h3>Nima uchun bu narx?</h3>
+        <p>Bitta yo'qotilgan mijoz ko'pincha bir oylik to'lovdan qimmatroq. Bot esa bir vaqtning o'zida o'nlab suhbatni olib boradi.</p>
+        <div class="row"><b>🎁 Sinov</b> — 7 kun, bitta bot, kartasiz</div>
+        <div class="row"><b>💳 To'lov</b> — karta orqali, admin tasdiqlaydi</div>
+        <div class="row"><b>🔁 Bekor qilish</b> — istalgan payt, majburiyat yo'q</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- FAQ -->
+  <section class="wrap">
+    <div class="sec-head reveal">
+      <div class="kicker">Savollar</div>
+      <h2>Ko'p beriladigan savollar</h2>
+    </div>
+    <div class="faq">
+      <details class="reveal"><summary>Sozlash uchun dasturchi kerakmi?</summary><p>Yo'q. Bot ichida to'rt qadamli sozlash bor: turini tanlaysiz, nom berasiz, tayyor matnni o'zingizga moslaysiz va botni yaratasiz. Butun jarayon 5 daqiqadan oshmaydi.</p></details>
+      <details class="reveal"><summary>Xabarlar soni cheklanganmi?</summary><p>Yo'q. Standart tarifda mijozlarga javoblar cheklanmagan. Qancha mijoz yozsa ham, oylik to'lov o'zgarmaydi.</p></details>
+      <details class="reveal"><summary>Bot noto'g'ri javob bersa-chi?</summary><p>Bot faqat siz kiritgan biznes ma'lumotlariga tayanadi. Ma'lumotda bo'lmagan savolga uydirmaydi — mijozni siz bilan bog'lanishga yo'naltiradi.</p></details>
+      <details class="reveal"><summary>Bir nechta biznes uchun ishlatsa bo'ladimi?</summary><p>Ha, bitta tarifda 3 tagacha alohida bot yaratish mumkin — har biri o'z nomi, matni va mijozlari bilan.</p></details>
+      <details class="reveal"><summary>To'lov qanday amalga oshiriladi?</summary><p>Bot ichida karta raqami ko'rsatiladi. To'lovdan so'ng chek yuborasiz, admin tasdiqlagach tarif darhol yoqiladi.</p></details>
+    </div>
+  </section>
+
+  <!-- CTA -->
+  <section class="wrap">
+    <div class="final reveal">
+      <h2>Bugun boshlang — ertaga mijozlaringiz javob oladi</h2>
+      <p>Birinchi 7 kun bepul. Kartani oldindan so'ramaymiz — sinab ko'ring, yoqsa davom etasiz.</p>
+      <a class="btn btn-primary" href="https://t.me/Altron_Abdulhadiy_bot" target="_blank" rel="noopener">Telegramda bot yaratish →</a>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <div class="logo" style="font-size:16px"><span class="logo-mark" style="width:30px;height:30px;font-size:16px;border-radius:9px">A</span> ALTron AI</div>
+    <div>Telegram: <a href="https://t.me/Altron_Abdulhadiy_bot" target="_blank" rel="noopener">@Altron_Abdulhadiy_bot</a></div>
+    <div>© 2026 ALTron AI</div>
+  </div>
+</footer>
+
+<script>
+  const io = new IntersectionObserver((entries)=>{
+    entries.forEach(e=>{ if(e.isIntersecting){ e.target.classList.add('in'); io.unobserve(e.target);} });
+  },{threshold:.12});
+  document.querySelectorAll('.reveal').forEach(el=>io.observe(el));
+</script>
+</body>
+</html>

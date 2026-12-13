@@ -55,6 +55,12 @@ PERIOD_DAYS = 30
 TASHKENT_TZ = timezone(timedelta(hours=5))
 REPORT_HOUR = 21
 
+# Mini App manzili. Railway domeni ishlaydi; altronai.uz aktivlashgach
+# WEBAPP_BASE env o'zgaruvchisi orqali almashtiramiz.
+WEBAPP_BASE = os.getenv(
+    "WEBAPP_BASE", "https://worker-production-48953a64.up.railway.app"
+)
+
 ADMIN_IDS = {
     int(item)
     for item in os.getenv("ADMIN_IDS", "").replace(" ", "").split(",")
@@ -1626,6 +1632,10 @@ def main_keyboard():
         "🚀 Botimni yaratish — bepul sinov", callback_data="create_bot"
     ))
     keyboard.add(types.InlineKeyboardButton(
+        "📊 Boshqaruv paneli",
+        web_app=types.WebAppInfo(url=f"{WEBAPP_BASE}/app")
+    ))
+    keyboard.add(types.InlineKeyboardButton(
         "📋 Mening botlarim", callback_data="my_bots"
     ))
     keyboard.add(types.InlineKeyboardButton(
@@ -3097,23 +3107,332 @@ def _landing_html():
             "</p></body></html>")
 
 
+# ==========================================
+# 10.2. MINI APP — BOSHQARUV PANELI
+# ==========================================
+
+def verify_init_data(init_data):
+    """Telegram WebApp initData imzosini tekshiradi."""
+    if not init_data or not BOT_TOKEN:
+        return None
+    try:
+        import hashlib
+        import hmac
+        from urllib.parse import parse_qsl
+
+        pairs = parse_qsl(init_data, keep_blank_values=True)
+        data = dict(pairs)
+        received = data.pop("hash", "")
+        if not received:
+            return None
+        check_string = "\n".join(f"{k}={v}" for k, v in sorted(data.items()))
+        secret = hmac.new(
+            b"WebAppData", BOT_TOKEN.encode(), hashlib.sha256
+        ).digest()
+        calculated = hmac.new(
+            secret, check_string.encode(), hashlib.sha256
+        ).hexdigest()
+        if not hmac.compare_digest(calculated, received):
+            return None
+        if time.time() - int(data.get("auth_date", 0)) > 86400:
+            return None
+        user = json.loads(data.get("user", "{}"))
+        return user if user.get("id") else None
+    except Exception:
+        return None
+
+
+def panel_overview(owner_id):
+    day = today_tashkent()
+    bots = []
+    totals = {"messages": 0, "leads": 0, "unresolved": 0}
+    for client_id, name, type_key, active in get_user_clients(owner_id):
+        messages, leads, unresolved = get_client_day_stats(client_id, day)
+        totals["messages"] += messages
+        totals["leads"] += leads
+        totals["unresolved"] += unresolved
+        bots.append({
+            "id": client_id,
+            "name": name,
+            "type": get_type(type_key or DEFAULT_TYPE)["title"],
+            "active": bool(active),
+            "messages": messages,
+            "leads": leads,
+            "unresolved": unresolved,
+        })
+    info = plan_info(owner_id)
+    until = info["until"]
+    return {
+        "plan": {
+            "title": info["title"],
+            "active": info["active"],
+            "until": until.astimezone(TASHKENT_TZ).strftime("%d.%m.%Y")
+            if until else "",
+        },
+        "bots": bots,
+        "totals": totals,
+        "open_questions": count_open_questions(owner_id),
+        "total_leads": count_leads(owner_id),
+    }
+
+
+def panel_leads(owner_id, limit=20):
+    result = []
+    for name, phone, details, created_at, bot_name in get_recent_leads(
+        owner_id, limit
+    ):
+        result.append({
+            "name": name,
+            "phone": phone,
+            "details": details,
+            "time": fmt_lead_time(created_at),
+            "bot": bot_name or "",
+        })
+    return result
+
+
+def panel_questions(owner_id, limit=20):
+    with db_connect() as db:
+        rows = db.execute(
+            "SELECT q.id, q.question, q.created_at, c.bot_name "
+            "FROM questions q LEFT JOIN clients c ON c.id = q.client_id "
+            "WHERE q.owner_id = ? AND q.status = 'open' "
+            "ORDER BY q.id DESC LIMIT ?",
+            (owner_id, limit)
+        ).fetchall()
+    return [
+        {
+            "id": row[0],
+            "question": row[1],
+            "time": fmt_lead_time(row[2]),
+            "bot": row[3] or "",
+        }
+        for row in rows
+    ]
+
+
+def panel_answer(owner_id, question_id, answer):
+    answer = (answer or "").strip()
+    if len(answer) < 3:
+        return False, "Javob juda qisqa."
+    question = get_question(question_id)
+    if not question or question[2] != owner_id:
+        return False, "Savol topilmadi."
+    mark_question_answered(question_id, answer)
+    append_knowledge(question[1], f"Savol: {question[4]}\nJavob: {answer}")
+    threading.Thread(
+        target=send_customer_answer,
+        args=(question[1], question[3], answer),
+        daemon=True
+    ).start()
+    return True, "Javob yuborildi va bilim bazasiga qo'shildi."
+
+
+def _panel_html():
+    return r"""<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ALTRON AI — Panel</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--bg:#0a0f1e;--card:#111b33;--line:#1f2c4a;--txt:#e8eefc;--mut:#94a3b8;--grn:#22c55e}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--txt);font-family:-apple-system,Segoe UI,Roboto,sans-serif;padding:16px 14px 40px}
+.brand{display:flex;align-items:center;gap:10px;margin-bottom:18px}
+.brand b{font-size:18px;letter-spacing:.5px}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--grn)}
+.sub{color:var(--mut);font-size:13px;margin-top:2px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:18px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px}
+.stat .n{font-size:22px;font-weight:700}
+.stat .l{color:var(--mut);font-size:11px;margin-top:2px}
+h2{font-size:13px;color:var(--mut);text-transform:uppercase;letter-spacing:.8px;margin:18px 0 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:8px}
+.row{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.name{font-weight:600;font-size:15px}
+.meta{color:var(--mut);font-size:12px;margin-top:4px}
+.pill{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--mut)}
+.pill.on{color:var(--grn);border-color:#14532d}
+.qtext{font-size:14px;line-height:1.4;margin:6px 0 8px}
+textarea{width:100%;background:#0d162a;color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:14px;resize:vertical;min-height:64px}
+button{width:100%;margin-top:8px;background:var(--grn);color:#08141f;border:0;border-radius:10px;padding:11px;font-weight:700;font-size:14px}
+button:active{opacity:.8}
+.empty{color:var(--mut);font-size:13px;padding:8px 2px}
+.warn{background:#2a1a10;border:1px solid #7c2d12;color:#fbbf24;padding:12px;border-radius:12px;font-size:13px;line-height:1.4}
+</style>
+</head>
+<body>
+<div class="brand"><div class="dot"></div><div><b>ALTRON AI</b><div class="sub" id="hello">Boshqaruv paneli</div></div></div>
+<div id="warn" class="warn" style="display:none">Bu panel Telegram ichida, botning «Boshqaruv paneli» tugmasi orqali ochiladi.</div>
+<div id="app" style="display:none">
+  <div class="stats">
+    <div class="stat"><div class="n" id="s-msg">0</div><div class="l">xabar</div></div>
+    <div class="stat"><div class="n" id="s-lead">0</div><div class="l">buyurtma</div></div>
+    <div class="stat"><div class="n" id="s-q">0</div><div class="l">savol</div></div>
+  </div>
+  <div class="card" id="plan-card" style="display:none"></div>
+  <h2>Botlar</h2>
+  <div id="bots"></div>
+  <h2>Buyurtmalar</h2>
+  <div id="leads"></div>
+  <h2>Javobsiz savollar</h2>
+  <div id="questions"></div>
+</div>
+<script>
+const tg = window.Telegram && window.Telegram.WebApp;
+const initData = tg ? (tg.initData || "") : "";
+if (tg) { tg.ready(); tg.expand(); }
+if (!initData) {
+  document.getElementById("warn").style.display = "block";
+} else {
+  document.getElementById("app").style.display = "block";
+  const user = (tg.initDataUnsafe && tg.initDataUnsafe.user) || {};
+  if (user.first_name) {
+    document.getElementById("hello").textContent = "Salom, " + user.first_name;
+  }
+  load();
+  setInterval(load, 60000);
+}
+function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]));}
+async function api(path){
+  const r = await fetch(path + (path.includes("?")?"&":"?") + "init_data=" + encodeURIComponent(initData));
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  return r.json();
+}
+async function load(){
+  try {
+    const o = await api("/api/overview");
+    document.getElementById("s-msg").textContent = o.totals.messages;
+    document.getElementById("s-lead").textContent = o.totals.leads;
+    document.getElementById("s-q").textContent = o.open_questions;
+    const pc = document.getElementById("plan-card");
+    if (o.plan && o.plan.title) {
+      pc.style.display = "block";
+      pc.innerHTML = "<div class='row'><span class='name'>" + esc(o.plan.title) + "</span><span class='pill " + (o.plan.active?"on":"") + "'>" + (o.plan.active?"faol":"tugagan") + "</span></div><div class='meta'>" + (o.plan.until ? ("Muddat: " + esc(o.plan.until)) : "") + "</div>";
+    }
+    document.getElementById("bots").innerHTML = (o.bots && o.bots.length) ? o.bots.map(b =>
+      "<div class='card'><div class='row'><span class='name'>" + esc(b.name) + "</span><span class='pill " + (b.active?"on":"") + "'>" + (b.active?"faol":"to'xtatilgan") + "</span></div><div class='meta'>" + esc(b.type) + " · bugun " + b.messages + " xabar · " + b.leads + " buyurtma · " + b.unresolved + " savol</div></div>"
+    ).join("") : "<div class='empty'>Hali bot yaratilmagan.</div>";
+    const leads = await api("/api/leads");
+    document.getElementById("leads").innerHTML = leads.length ? leads.map(l =>
+      "<div class='card'><div class='row'><span class='name'>" + esc(l.name || "Ism yo'q") + "</span><span class='meta'>" + esc(l.time) + "</span></div><div class='meta'>" + esc(l.phone || "") + (l.bot ? (" · " + esc(l.bot)) : "") + "</div><div class='qtext'>" + esc(l.details || "") + "</div></div>"
+    ).join("") : "<div class='empty'>Bugun buyurtma yo'q.</div>";
+    const qs = await api("/api/questions");
+    document.getElementById("questions").innerHTML = qs.length ? qs.map(q =>
+      "<div class='card' data-id='" + q.id + "'><div class='row'><span class='meta'>" + esc(q.bot) + " · " + esc(q.time) + "</span></div><div class='qtext'>" + esc(q.question) + "</div><textarea placeholder='Javob yozing...'></textarea><button onclick='sendAnswer(this)'>Yuborish</button></div>"
+    ).join("") : "<div class='empty'>Javobsiz savol yo'q. 👍</div>";
+  } catch (e) {
+    console.error(e);
+  }
+}
+async function sendAnswer(btn){
+  const card = btn.closest(".card");
+  const id = Number(card.getAttribute("data-id"));
+  const ta = card.querySelector("textarea");
+  const text = ta.value.trim();
+  if (text.length < 3) { ta.focus(); return; }
+  btn.disabled = true; btn.textContent = "Yuborilmoqda...";
+  try {
+    const r = await fetch("/api/answer", {
+      method: "POST",
+      headers: {"Content-Type": "application/json", "X-Init-Data": initData},
+      body: JSON.stringify({question_id: id, text: text})
+    });
+    const res = await r.json();
+    if (!r.ok || !res.ok) throw new Error(res.error || "Xato");
+    card.remove();
+  } catch (e) {
+    btn.disabled = false; btn.textContent = "Yuborish";
+    alert("Yuborilmadi: " + e.message);
+  }
+}
+</script>
+</body>
+</html>"""
+
+
 def start_landing_server():
     port = int(os.environ.get("PORT") or 8080)
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
     class LandingHandler(BaseHTTPRequestHandler):
-        def do_GET(self):
-            if self.path not in ("/", "/index.html"):
-                self.send_response(404)
-                self.end_headers()
-                return
-            body = _landing_html().encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "public, max-age=300")
+        def _send(self, body, ctype="text/html; charset=utf-8", status=200,
+                  cache="no-store"):
+            raw = body.encode("utf-8") if isinstance(body, str) else body
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", cache)
             self.end_headers()
-            self.wfile.write(body)
+            self.wfile.write(raw)
+
+        def _json(self, payload, status=200):
+            self._send(json.dumps(payload, ensure_ascii=False),
+                       "application/json; charset=utf-8", status)
+
+        def _owner(self, init_data):
+            user = verify_init_data(init_data)
+            return user.get("id") if user else None
+
+        def do_GET(self):
+            from urllib.parse import parse_qs, urlparse
+
+            parsed = urlparse(self.path)
+            path = parsed.path
+            if path in ("/", "/index.html"):
+                self._send(_landing_html(), cache="public, max-age=300")
+                return
+            if path == "/app":
+                self._send(_panel_html())
+                return
+            if path.startswith("/api/"):
+                query = parse_qs(parsed.query)
+                init_data = (query.get("init_data") or [""])[0]
+                owner_id = self._owner(init_data)
+                if not owner_id:
+                    self._json({"error": "Ruxsat yo'q"}, 403)
+                    return
+                try:
+                    if path == "/api/overview":
+                        self._json(panel_overview(owner_id))
+                    elif path == "/api/leads":
+                        self._json(panel_leads(owner_id))
+                    elif path == "/api/questions":
+                        self._json(panel_questions(owner_id))
+                    else:
+                        self._json({"error": "Topilmadi"}, 404)
+                except Exception as error:
+                    print("Panel API xatosi:", error)
+                    self._json({"error": "Server xatosi"}, 500)
+                return
+            self._send("Topilmadi", status=404)
+
+        def do_POST(self):
+            from urllib.parse import urlparse
+
+            if urlparse(self.path).path != "/api/answer":
+                self._send("Topilmadi", status=404)
+                return
+            owner_id = self._owner(self.headers.get("X-Init-Data", ""))
+            if not owner_id:
+                self._json({"error": "Ruxsat yo'q"}, 403)
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                payload = json.loads(self.rfile.read(length) or b"{}")
+                ok, message = panel_answer(
+                    owner_id,
+                    int(payload.get("question_id") or 0),
+                    payload.get("text") or ""
+                )
+            except Exception as error:
+                print("Panel javob xatosi:", error)
+                self._json({"ok": False, "error": "Server xatosi"}, 500)
+                return
+            self._json({"ok": ok, "message": message},
+                       200 if ok else 400)
 
         def log_message(self, *args):
             pass
@@ -3269,6 +3588,13 @@ if __name__ == "__main__":
     restore_bots()
     setup_menu_commands()
     start_landing_server()
+    try:
+        main_bot.set_chat_menu_button(menu_button=types.MenuButtonWebApp(
+            text="📊 Panel",
+            web_app=types.WebAppInfo(url=f"{WEBAPP_BASE}/app")
+        ))
+    except Exception as error:
+        print("Menu button qo'yilmadi:", error)
     threading.Thread(target=apply_logo_to_existing, daemon=True).start()
     threading.Thread(target=daily_report_loop, daemon=True).start()
     threading.Thread(target=trial_reminder_loop, daemon=True).start()

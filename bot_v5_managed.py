@@ -405,6 +405,13 @@ def init_db():
                 value TEXT
             )
         """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS knowledge (
+                client_id INTEGER PRIMARY KEY,
+                content TEXT NOT NULL,
+                updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
         columns = [
             row[1] for row in db.execute("PRAGMA table_info(clients)")
         ]
@@ -469,6 +476,74 @@ def get_client_row(client_id):
         return db.execute(
             "SELECT * FROM clients WHERE id = ?", (client_id,)
         ).fetchone()
+
+
+KNOWLEDGE_STORE_LIMIT = 40000
+KNOWLEDGE_PROMPT_LIMIT = 9000
+
+
+def get_knowledge(client_id):
+    with db_connect() as db:
+        row = db.execute(
+            "SELECT content FROM knowledge WHERE client_id = ?", (client_id,)
+        ).fetchone()
+    return row[0] if row and row[0] else ""
+
+
+def set_knowledge(client_id, content):
+    content = (content or "").strip()[:KNOWLEDGE_STORE_LIMIT]
+    with db_connect() as db:
+        if content:
+            db.execute(
+                "INSERT OR REPLACE INTO knowledge (client_id, content) "
+                "VALUES (?, ?)",
+                (client_id, content)
+            )
+        else:
+            db.execute(
+                "DELETE FROM knowledge WHERE client_id = ?", (client_id,)
+            )
+        db.commit()
+
+
+def append_knowledge(client_id, content):
+    content = (content or "").strip()
+    if not content:
+        return get_knowledge(client_id)
+    current = get_knowledge(client_id)
+    merged = (current + "\n\n" + content).strip()
+    set_knowledge(client_id, merged[-KNOWLEDGE_STORE_LIMIT:])
+    return get_knowledge(client_id)
+
+
+def knowledge_excerpt(question, content, limit=KNOWLEDGE_PROMPT_LIMIT):
+    """Savolga eng yaqin parchalarni tanlaydi (kalit so'z bo'yicha)."""
+    content = (content or "").strip()
+    if len(content) <= limit:
+        return content
+    paragraphs = [
+        part.strip()
+        for part in re.split(r"\n\s*\n|\n", content)
+        if part.strip()
+    ]
+    words = set(re.findall(r"\w{3,}", question.lower()))
+    scored = []
+    for index, paragraph in enumerate(paragraphs):
+        tokens = set(re.findall(r"\w{3,}", paragraph.lower()))
+        score = len(words & tokens)
+        scored.append((score, index, paragraph))
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    chosen = []
+    total = 0
+    for _score, index, paragraph in scored:
+        if total + len(paragraph) > limit:
+            continue
+        chosen.append((index, paragraph))
+        total += len(paragraph) + 1
+        if total >= limit * 0.9:
+            break
+    chosen.sort()
+    return "\n\n".join(paragraph for _index, paragraph in chosen)
 
 
 def set_client_active(client_id, active):
@@ -868,9 +943,23 @@ def customer_bot_worker(data):
             try:
                 history = load_history(client_id, chat_id)
                 history.append({"role": "user", "content": question})
+                messages = [system_message]
+                knowledge = knowledge_excerpt(
+                    question, get_knowledge(client_id)
+                )
+                if knowledge:
+                    messages.append({
+                        "role": "system",
+                        "content": (
+                            "Biznes haqidagi ma'lumotlar. Javobni faqat shu "
+                            "ma'lumotlarga va tavsifga asoslab ber. Ma'lumot "
+                            "yo'q bo'lsa — taxmin qilma, mijozni biznes "
+                            "egasiga bog'lanishga yo'naltir.\n\n" + knowledge
+                        )
+                    })
                 response = ai.chat.completions.create(
                     model=MODEL,
-                    messages=[system_message, *history],
+                    messages=[*messages, *history],
                     max_tokens=bot_type["tokens"]
                 )
                 result = response.choices[0].message.content or ""
@@ -1188,6 +1277,9 @@ def bot_card_keyboard(client):
         ))
     keyboard.add(types.InlineKeyboardButton(
         "✏️ Nomini o'zgartirish", callback_data=f"bm_name:{client_id}"
+    ))
+    keyboard.add(types.InlineKeyboardButton(
+        "📚 Bilim bazasi", callback_data=f"bm_kb:{client_id}"
     ))
     keyboard.add(types.InlineKeyboardButton(
         "🗑 O'chirish", callback_data=f"bm_del:{client_id}"
@@ -1612,6 +1704,87 @@ def bot_rename_start(call):
 
 
 @main_bot.callback_query_handler(
+    func=lambda call: call.data.startswith("bm_kb:")
+)
+def bot_knowledge(call):
+    client_id = int(call.data.split(":", 1)[1])
+    client = get_client_row(client_id)
+    if not client or client[1] != call.from_user.id:
+        main_bot.answer_callback_query(call.id, "Bot topilmadi.")
+        return
+    main_bot.answer_callback_query(call.id)
+    knowledge = get_knowledge(client_id)
+    keyboard = types.InlineKeyboardMarkup()
+    keyboard.add(types.InlineKeyboardButton(
+        "➕ Matn yoki fayl qo'shish", callback_data=f"bm_kbadd:{client_id}"
+    ))
+    if knowledge:
+        keyboard.add(types.InlineKeyboardButton(
+            "🧹 Tozalash", callback_data=f"bm_kbdel:{client_id}"
+        ))
+    keyboard.add(types.InlineKeyboardButton(
+        "⬅️ Orqaga", callback_data=f"bm:{client_id}"
+    ))
+    text = (
+        f"📚 **{md_escape(client[2])} · bilim bazasi**\n\n"
+        "Bu yerga biznesingiz haqidagi ma'lumotni yozasiz: menyu, narxlar, "
+        "ish vaqti, manzil, xizmatlar. Bot mijozga javob berishda aynan "
+        "shu ma'lumotdan foydalanadi.\n\n"
+    )
+    if knowledge:
+        text += f"Saqlangan: {len(knowledge)} belgi.\n\n"
+        text += "Yangi matn yuborsangiz, mavjudiga qo'shiladi."
+    else:
+        text += "Hozircha bo'sh. Matn yoki .txt fayl yuboring."
+    main_bot.edit_message_text(
+        text, call.message.chat.id, call.message.message_id,
+        reply_markup=keyboard
+    )
+
+
+@main_bot.callback_query_handler(
+    func=lambda call: call.data.startswith("bm_kbadd:")
+)
+def bot_knowledge_add(call):
+    client_id = int(call.data.split(":", 1)[1])
+    client = get_client_row(client_id)
+    if not client or client[1] != call.from_user.id:
+        main_bot.answer_callback_query(call.id, "Bot topilmadi.")
+        return
+    main_bot.answer_callback_query(call.id)
+    user_states[call.from_user.id] = {
+        "step": "kb_add",
+        "client_id": client_id,
+        "owner_id": call.from_user.id,
+    }
+    main_bot.send_message(
+        call.message.chat.id,
+        "Matnni yoki .txt faylni yuboring — qo'shaman.\n\n"
+        "Masalan: menyu, narxlar, ish vaqti, manzil, xizmatlar ro'yxati.\n"
+        "Bekor qilish: /cancel"
+    )
+
+
+@main_bot.callback_query_handler(
+    func=lambda call: call.data.startswith("bm_kbdel:")
+)
+def bot_knowledge_clear(call):
+    client_id = int(call.data.split(":", 1)[1])
+    client = get_client_row(client_id)
+    if not client or client[1] != call.from_user.id:
+        main_bot.answer_callback_query(call.id, "Bot topilmadi.")
+        return
+    main_bot.answer_callback_query(call.id, "Tozalandi")
+    set_knowledge(client_id, "")
+    main_bot.edit_message_text(
+        f"🧹 **{md_escape(client[2])}** bilim bazasi tozalandi.\n\n"
+        "/mybots — botlaringiz",
+        call.message.chat.id,
+        call.message.message_id
+    )
+
+
+@main_bot.callback_query_handler(
     func=lambda call: call.data.startswith("bm_del:")
 )
 def bot_delete_ask(call):
@@ -1890,6 +2063,50 @@ def confirm_description(call):
 # 7. MIJOZ BOT YARATISH JARAYONI
 # ==========================================
 
+@main_bot.message_handler(content_types=["document"])
+def process_document(message):
+    user_id = message.from_user.id
+    state = user_states.get(user_id)
+    if not state or state.get("step") != "kb_add":
+        main_bot.reply_to(
+            message,
+            "Fayl qabul qilinmaydi. Bot yaratish uchun /newbot yuboring."
+        )
+        return
+    document = message.document
+    if document.file_size and document.file_size > 2_000_000:
+        main_bot.reply_to(
+            message, "Fayl juda katta. 2 MB gacha yuboring."
+        )
+        return
+    try:
+        file_info = main_bot.get_file(document.file_id)
+        raw = main_bot.download_file(file_info.file_path)
+        text = raw.decode("utf-8", errors="ignore").strip()
+        if len(text) < 20:
+            raise ValueError("bo'sh fayl")
+    except Exception as error:
+        print("Faylni o'qishda xatolik:", error)
+        main_bot.reply_to(
+            message,
+            "Faylni o'qib bo'lmadi. .txt, .md yoki .csv matnli "
+            "fayl yuboring."
+        )
+        return
+    client = get_client_row(state.get("client_id"))
+    if not client or client[1] != user_id:
+        user_states.pop(user_id, None)
+        main_bot.reply_to(message, "Bot topilmadi.")
+        return
+    total = append_knowledge(client[0], text)
+    user_states.pop(user_id, None)
+    main_bot.reply_to(
+        message,
+        f"✅ Bilim bazasiga qo'shildi. Jami: {len(total)} belgi.\n"
+        "Endi bot shu ma'lumotdan javob beradi."
+    )
+
+
 @main_bot.message_handler(content_types=["text"])
 def process_message(message):
     user_id = message.from_user.id
@@ -1967,6 +2184,26 @@ def process_message(message):
         threading.Thread(
             target=restart_customer_bot, args=(client[0],), daemon=True
         ).start()
+    elif step == "kb_add":
+        if len(value) < 10:
+            main_bot.reply_to(
+                message,
+                "Matn juda qisqa. Menyu, narxlar yoki xizmatlar haqida "
+                "batafsil yozing."
+            )
+            return
+        client = get_client_row(state.get("client_id"))
+        if not client or client[1] != user_id:
+            user_states.pop(user_id, None)
+            main_bot.reply_to(message, "Bot topilmadi.")
+            return
+        total = append_knowledge(client[0], value[:12000])
+        user_states.pop(user_id, None)
+        main_bot.reply_to(
+            message,
+            f"✅ Bilim bazasiga qo'shildi. Jami: {len(total)} belgi.\n"
+            "Endi bot shu ma'lumotdan javob beradi."
+        )
     elif step == "managed_bot_wait":
         send_create_link(
             message.chat.id, user_id, reply_message=message, retry=True

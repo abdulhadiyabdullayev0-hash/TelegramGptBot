@@ -42,6 +42,7 @@ LOGO_PATH = os.path.join(BASE_DIR, "logo.jpg")
 OWNER_MARKER = "[[OWNER]]"
 RATE_LIMIT_COUNT = 10
 RATE_LIMIT_SECONDS = 60
+WELCOME_DEDUPE_SECONDS = 60
 MAX_QUESTION_LENGTH = 2000
 HISTORY_LIMIT = 10
 HISTORY_KEEP = 40
@@ -1086,8 +1087,17 @@ def customer_bot_worker(data):
             except Exception as error:
                 print("Limit xabarini yuborib bo'lmadi:", client_id, error)
 
+        welcome_seen = {}
+
         @customer_bot.message_handler(commands=["start"])
         def welcome(message):
+            # Ketma-ket bosilgan /start uchun bir marta salomlashamiz.
+            now = time.time()
+            with recent_lock:
+                last = welcome_seen.get(message.chat.id, 0)
+                if now - last < WELCOME_DEDUPE_SECONDS:
+                    return
+                welcome_seen[message.chat.id] = now
             text = bot_type["welcome"].format(name=bot_name)
             info = plan_info(owner_id)
             if info["is_trial"]:
@@ -1105,6 +1115,7 @@ def customer_bot_worker(data):
             question = (message.text or "").strip()
             if not question:
                 return
+            print("Xabar:", bot_name, chat_id, question[:80])
             question = question[:MAX_QUESTION_LENGTH]
             rate = check_rate(chat_id)
             if rate == "warn":

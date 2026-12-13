@@ -724,6 +724,16 @@ def bump_stat(owner_id, client_id, field):
         print("Statistika xatosi:", client_id, error)
 
 
+def get_client_day_stats(client_id, day):
+    with db_connect() as db:
+        row = db.execute(
+            "SELECT messages, leads, unresolved FROM stats "
+            "WHERE client_id = ? AND day = ?",
+            (client_id, day)
+        ).fetchone()
+    return row if row else (0, 0, 0)
+
+
 def get_day_stats(owner_id, day):
     with db_connect() as db:
         return db.execute(
@@ -1206,7 +1216,9 @@ def customer_bot_worker(data):
             info = plan_info(owner_id)
             if info["is_trial"]:
                 text += "\n\n🧪 Sinov rejimi — Altron AI"
-            customer_bot.reply_to(message, text)
+            customer_bot.reply_to(
+                message, text, reply_markup=welcome_keyboard()
+            )
             meta_set(key, str(int(time.time())))
 
         @customer_bot.message_handler(commands=["reset"])
@@ -1700,10 +1712,21 @@ def show_my_bots(chat_id, user_id):
 def bot_card_text(client):
     type_title = get_type(client[7] or DEFAULT_TYPE)["title"]
     status = "Faol ✅" if client[8] else "To'xtatilgan ⏸"
+    messages, leads, unresolved = get_client_day_stats(
+        client[0], today_tashkent()
+    )
+    if messages or leads or unresolved:
+        stats_line = (
+            f"📊 Bugun: {messages} xabar · {leads} buyurtma · "
+            f"{unresolved} javobsiz savol"
+        )
+    else:
+        stats_line = "📊 Bugun: hali xabar yo'q"
     return (
         f"⚙️ **{md_escape(client[2])}**\n\n"
         f"Tur: {type_title}\n"
-        f"Holat: {status}\n\n"
+        f"Holat: {status}\n"
+        f"{stats_line}\n\n"
         "Nom o'zgarsa, bot o'zini shu nom bilan tanishtiradi. "
         "Telegram'dagi username o'zgarmaydi."
     )
@@ -2959,6 +2982,20 @@ def legacy_api_choice(call):
 # 9. BOTNI SAQLASH VA YAKUNLASH
 # ==========================================
 
+def welcome_keyboard():
+    """Mijoz botining salomlashuvidagi tez tugmalar."""
+    markup = types.ReplyKeyboardMarkup(resize_keyboard=True)
+    markup.row(
+        types.KeyboardButton("💵 Narxlar"),
+        types.KeyboardButton("🕐 Ish vaqti")
+    )
+    markup.row(
+        types.KeyboardButton("📍 Manzil"),
+        types.KeyboardButton("🛒 Buyurtma berish")
+    )
+    return markup
+
+
 def send_first_hello(token, client_id, user_id, bot_name, type_key):
     """Yangi bot egasini o'zi salomlaydi.
 
@@ -2973,7 +3010,7 @@ def send_first_hello(token, client_id, user_id, bot_name, type_key):
     try:
         hello_bot = telebot.TeleBot(token)
         text = get_type(type_key)["welcome"].format(name=bot_name)
-        hello_bot.send_message(user_id, text)
+        hello_bot.send_message(user_id, text, reply_markup=welcome_keyboard())
         meta_set(key, str(int(time.time())))
         print("Birinchi salomlashuv yuborildi:", client_id)
     except Exception as error:

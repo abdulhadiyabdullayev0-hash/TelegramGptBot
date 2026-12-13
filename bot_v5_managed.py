@@ -3191,6 +3191,75 @@ def daily_report_loop():
         time.sleep(60)
 
 
+def trial_reminder_loop():
+    """Sinov tugashidan oldin va keyin egalarni ogohlantiradi."""
+    while True:
+        try:
+            with db_connect() as db:
+                rows = db.execute(
+                    "SELECT owner_id, trial_ends_at FROM owners "
+                    "WHERE plan = 'trial'"
+                ).fetchall()
+            now = utcnow()
+            for owner_id, trial_ends in rows:
+                if owner_id in ADMIN_IDS:
+                    continue
+                until = parse_iso(trial_ends)
+                if until is None:
+                    continue
+                seconds_left = (until - now).total_seconds()
+                if seconds_left <= 0:
+                    key = f"trialover:{owner_id}"
+                    if meta_get(key):
+                        continue
+                    text = (
+                        "⌛ **Sinov muddati tugadi**\n\n"
+                        "Botlaringiz hozir mijozlarga javob bermayapti. "
+                        "Tarifni tanlasangiz, bir daqiqada qayta ishlaydi — "
+                        "botlar va bilim bazalari joyida.\n\n"
+                        "Tariflar: /tarif"
+                    )
+                    keyboard = types.InlineKeyboardMarkup()
+                    keyboard.add(types.InlineKeyboardButton(
+                        "💳 Tarifni tanlash", callback_data="show_tarif"
+                    ))
+                    main_bot.send_message(
+                        owner_id, text, parse_mode="Markdown",
+                        reply_markup=keyboard
+                    )
+                    meta_set(key, "1")
+                    continue
+                if seconds_left > 48 * 3600:
+                    continue
+                key = f"trialwarn:{owner_id}"
+                if meta_get(key):
+                    continue
+                days_left = int(seconds_left // 86400)
+                if seconds_left % 86400:
+                    days_left += 1
+                date_text = until.astimezone(TASHKENT_TZ).strftime("%d.%m.%Y")
+                text = (
+                    "⏳ **Sinov muddati tugayapti**\n\n"
+                    f"«Altron AI» bepul sinovi {date_text} kuni tugaydi — "
+                    f"{days_left} kun qoldi. Sinovdan keyin botlaringiz "
+                    "mijozlarga javob bermay qoladi.\n\n"
+                    "Tarifni hoziroq tanlasangiz, botlar va bilim bazalari "
+                    "saqlanib qoladi."
+                )
+                keyboard = types.InlineKeyboardMarkup()
+                keyboard.add(types.InlineKeyboardButton(
+                    "💳 Tarifni tanlash", callback_data="show_tarif"
+                ))
+                main_bot.send_message(
+                    owner_id, text, parse_mode="Markdown",
+                    reply_markup=keyboard
+                )
+                meta_set(key, "1")
+        except Exception as error:
+            print("Sinov eslatmasi sikli xatosi:", error)
+        time.sleep(600)
+
+
 # ==========================================
 # 11. ISHGA TUSHIRISH
 # ==========================================
@@ -3202,6 +3271,7 @@ if __name__ == "__main__":
     start_landing_server()
     threading.Thread(target=apply_logo_to_existing, daemon=True).start()
     threading.Thread(target=daily_report_loop, daemon=True).start()
+    threading.Thread(target=trial_reminder_loop, daemon=True).start()
     print("DB:", os.path.abspath(DB_NAME), "botlar:", len(get_clients()))
     print("ALTRON AI ISHGA TUSHDI!")
     while True:

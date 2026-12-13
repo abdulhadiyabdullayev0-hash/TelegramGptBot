@@ -878,6 +878,30 @@ def restore_bots():
 # 4.1. MIJOZ BOTIGA ALTRON LOGOSI VA TAVSIFI
 # ==========================================
 
+def normalize_logo_bytes(path, size=640):
+    """Logotipni Telegram talab qilgan kvadrat 640x640 ga keltiradi."""
+    try:
+        from io import BytesIO
+        from PIL import Image
+
+        with Image.open(path) as image:
+            image = image.convert("RGB")
+            width, height = image.size
+            side = min(width, height)
+            left = (width - side) // 2
+            top = (height - side) // 2
+            image = image.crop((left, top, left + side, top + side))
+            if image.size != (size, size):
+                image = image.resize((size, size), Image.LANCZOS)
+            buffer = BytesIO()
+            image.save(buffer, "JPEG", quality=92)
+            return buffer.getvalue()
+    except Exception as error:
+        print("Logo tayyorlashda xatolik:", error)
+        with open(path, "rb") as logo_file:
+            return logo_file.read()
+
+
 def set_default_logo(token):
     """
     Har bir yangi mijoz botiga Altron logotipi va mualliflik tavsifini
@@ -887,18 +911,18 @@ def set_default_logo(token):
 
     if os.path.exists(LOGO_PATH):
         try:
-            with open(LOGO_PATH, "rb") as logo_file:
-                response = requests.post(
-                    f"https://api.telegram.org/bot{token}/setMyProfilePhoto",
-                    data={
-                        "photo": json.dumps({
-                            "type": "static",
-                            "photo": "attach://logo"
-                        })
-                    },
-                    files={"logo": ("logo.jpg", logo_file, "image/jpeg")},
-                    timeout=30
-                )
+            logo_bytes = normalize_logo_bytes(LOGO_PATH)
+            response = requests.post(
+                f"https://api.telegram.org/bot{token}/setMyProfilePhoto",
+                data={
+                    "photo": json.dumps({
+                        "type": "static",
+                        "photo": "attach://logo"
+                    })
+                },
+                files={"logo": ("logo.jpg", logo_bytes, "image/jpeg")},
+                timeout=30
+            )
             result = response.json()
             logo_ok = bool(result.get("ok"))
             if not logo_ok:

@@ -398,6 +398,12 @@ def init_db():
             CREATE INDEX IF NOT EXISTS idx_payments_status
             ON payments (status, id)
         """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS meta (
+                key TEXT PRIMARY KEY,
+                value TEXT
+            )
+        """)
         columns = [
             row[1] for row in db.execute("PRAGMA table_info(clients)")
         ]
@@ -877,6 +883,35 @@ def restore_bots():
 # ==========================================
 # 4.1. MIJOZ BOTIGA ALTRON LOGOSI VA TAVSIFI
 # ==========================================
+
+LOGO_VERSION = "2"
+
+
+def apply_logo_to_existing():
+    """Mavjud mijoz botlariga logotipni bir marta o'rnatadi."""
+    for client in get_clients():
+        key = f"logo:{client[0]}"
+        with db_connect() as db:
+            row = db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        if row and row[0] == LOGO_VERSION:
+            continue
+        try:
+            token = decrypt(client[4])
+        except Exception as error:
+            print("Logo: token ochilmadi", client[0], error)
+            continue
+        if set_default_logo(token):
+            with db_connect() as db:
+                db.execute(
+                    "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                    (key, LOGO_VERSION)
+                )
+                db.commit()
+            print("Logo qo'yildi:", client[0], client[2])
+        else:
+            print("Logo qo'yilmadi:", client[0], client[2])
+        time.sleep(1.5)
+
 
 def normalize_logo_bytes(path, size=640):
     """Logotipni Telegram talab qilgan kvadrat 640x640 ga keltiradi."""
@@ -1881,6 +1916,7 @@ if __name__ == "__main__":
     restore_bots()
     setup_menu_commands()
     start_landing_server()
+    threading.Thread(target=apply_logo_to_existing, daemon=True).start()
     print("DB:", os.path.abspath(DB_NAME), "botlar:", len(get_clients()))
     print("ALTRON AI ISHGA TUSHDI!")
     while True:

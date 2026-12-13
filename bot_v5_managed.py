@@ -237,6 +237,7 @@ def send_create_link(chat_id, user_id, reply_message=None, retry=False):
 
 user_states = {}
 running_bots = set()
+bot_instances = {}
 bots_lock = threading.Lock()
 
 
@@ -412,6 +413,11 @@ def init_db():
                 "ALTER TABLE clients "
                 "ADD COLUMN bot_type TEXT DEFAULT 'custom'"
             )
+        if "active" not in columns:
+            db.execute(
+                "ALTER TABLE clients "
+                "ADD COLUMN active INTEGER NOT NULL DEFAULT 1"
+            )
         db.commit()
 
 
@@ -452,9 +458,42 @@ def get_clients():
 def get_user_clients(owner_id):
     with db_connect() as db:
         return db.execute(
-            "SELECT id, bot_name, bot_type FROM clients WHERE owner_id = ?",
+            "SELECT id, bot_name, bot_type, active FROM clients "
+            "WHERE owner_id = ? ORDER BY id",
             (owner_id,)
         ).fetchall()
+
+
+def get_client_row(client_id):
+    with db_connect() as db:
+        return db.execute(
+            "SELECT * FROM clients WHERE id = ?", (client_id,)
+        ).fetchone()
+
+
+def set_client_active(client_id, active):
+    with db_connect() as db:
+        db.execute(
+            "UPDATE clients SET active = ? WHERE id = ?",
+            (1 if active else 0, client_id)
+        )
+        db.commit()
+
+
+def rename_client(client_id, bot_name):
+    with db_connect() as db:
+        db.execute(
+            "UPDATE clients SET bot_name = ? WHERE id = ?",
+            (bot_name[:60], client_id)
+        )
+        db.commit()
+
+
+def delete_client(client_id):
+    with db_connect() as db:
+        db.execute("DELETE FROM messages WHERE client_id = ?", (client_id,))
+        db.execute("DELETE FROM clients WHERE id = ?", (client_id,))
+        db.commit()
 
 
 @contextmanager
@@ -718,6 +757,8 @@ def customer_bot_worker(data):
             return
 
         customer_bot = telebot.TeleBot(token)
+        with bots_lock:
+            bot_instances[client_id] = customer_bot
         ai = OpenAI(api_key=api_key)
         system_message = {
             "role": "system",
@@ -858,6 +899,27 @@ def customer_bot_worker(data):
     finally:
         with bots_lock:
             running_bots.discard(client_id)
+            bot_instances.pop(client_id, None)
+
+
+def stop_customer_bot(client_id):
+    with bots_lock:
+        customer_bot = bot_instances.get(client_id)
+    if not customer_bot:
+        return
+    try:
+        customer_bot.stop_polling()
+        print("Mijoz boti to'xtatildi:", client_id)
+    except Exception as error:
+        print("Botni to'xtatishda xatolik:", client_id, error)
+
+
+def restart_customer_bot(client_id):
+    stop_customer_bot(client_id)
+    time.sleep(3)
+    client = get_client_row(client_id)
+    if client and client[8]:
+        start_customer_bot(client)
 
 
 def start_customer_bot(data):
@@ -876,6 +938,9 @@ def restore_bots():
     clients = get_clients()
     print("Tiklanadigan mijoz botlari:", len(clients))
     for client in clients:
+        if len(client) > 8 and client[8] == 0:
+            print("  o'tkazildi (to'xtatilgan):", client[0], client[1])
+            continue
         print("  tiklanadi:", client[0], client[1])
         start_customer_bot(client)
 
@@ -1066,6 +1131,19 @@ def begin_creation(chat_id, user_id):
     )
 
 
+def bots_keyboard(user_id):
+    keyboard = types.InlineKeyboardMarkup()
+    for client in get_user_clients(user_id):
+        icon = "▶️" if client[3] else "⏸"
+        keyboard.add(types.InlineKeyboardButton(
+            f"{icon} {client[1]}", callback_data=f"bm:{client[0]}"
+        ))
+    keyboard.add(types.InlineKeyboardButton(
+        "➕ Yangi bot", callback_data="create_bot"
+    ))
+    return keyboard
+
+
 def show_my_bots(chat_id, user_id):
     clients = get_user_clients(user_id)
     if not clients:
@@ -1076,14 +1154,66 @@ def show_my_bots(chat_id, user_id):
             reply_markup=main_keyboard()
         )
         return
-    result = "📋 **Mening botlarim**\n\n"
-    for number, client in enumerate(clients, start=1):
-        type_title = get_type(client[2])["title"]
-        result += (
-            f"{number}. **{md_escape(client[1])}**\n{type_title}\n\n"
-        )
-    result += "Yangi bot qo'shish: /newbot"
-    main_bot.send_message(chat_id, result)
+    main_bot.send_message(
+        chat_id,
+        "📋 **Mening botlarim**\n\n"
+        "Boshqarish uchun botni tanlang: nomini o'zgartirish, "
+        "to'xtatish yoki o'chirish mumkin.",
+        reply_markup=bots_keyboard(user_id)
+    )
+
+
+def bot_card_text(client):
+    type_title = get_type(client[7] or DEFAULT_TYPE)["title"]
+    status = "Faol ✅" if client[8] else "To'xtatilgan ⏸"
+    return (
+        f"⚙️ **{md_escape(client[2])}**\n\n"
+        f"Tur: {type_title}\n"
+        f"Holat: {status}\n\n"
+        "Nom o'zgarsa, bot o'zini shu nom bilan tanishtiradi. "
+        "Telegram'dagi username o'zgarmaydi."
+    )
+
+
+def bot_card_keyboard(client):
+    client_id = client[0]
+    keyboard = types.InlineKeyboardMarkup()
+    if client[8]:
+        keyboard.add(types.InlineKeyboardButton(
+            "⏸ To'xtatish", callback_data=f"bm_off:{client_id}"
+        ))
+    else:
+        keyboard.add(types.InlineKeyboardButton(
+            "▶️ Yoqish", callback_data=f"bm_on:{client_id}"
+        ))
+    keyboard.add(types.InlineKeyboardButton(
+        "✏️ Nomini o'zgartirish", callback_data=f"bm_name:{client_id}"
+    ))
+    keyboard.add(types.InlineKeyboardButton(
+        "🗑 O'chirish", callback_data=f"bm_del:{client_id}"
+    ))
+    keyboard.add(types.InlineKeyboardButton(
+        "⬅️ Orqaga", callback_data="my_bots"
+    ))
+    return keyboard
+
+
+def show_bot_card(chat_id, user_id, client_id, message_id=None):
+    client = get_client_row(client_id)
+    if not client or client[1] != user_id:
+        main_bot.send_message(chat_id, "Bot topilmadi.")
+        return
+    text = bot_card_text(client)
+    markup = bot_card_keyboard(client)
+    if message_id:
+        try:
+            main_bot.edit_message_text(
+                text, chat_id, message_id, reply_markup=markup
+            )
+            return
+        except Exception as error:
+            print("Kartani yangilashda xatolik:", error)
+    main_bot.send_message(chat_id, text, reply_markup=markup)
 
 
 # ==========================================
@@ -1393,7 +1523,144 @@ def create_bot(call):
 @main_bot.callback_query_handler(func=lambda call: call.data == "my_bots")
 def my_bots(call):
     main_bot.answer_callback_query(call.id)
-    show_my_bots(call.message.chat.id, call.from_user.id)
+    user_id = call.from_user.id
+    if get_user_clients(user_id):
+        try:
+            main_bot.edit_message_text(
+                "📋 **Mening botlarim**\n\n"
+                "Boshqarish uchun botni tanlang: nomini o'zgartirish, "
+                "to'xtatish yoki o'chirish mumkin.",
+                call.message.chat.id,
+                call.message.message_id,
+                reply_markup=bots_keyboard(user_id)
+            )
+            return
+        except Exception as error:
+            print("Botlar ro'yxatini yangilashda xatolik:", error)
+    show_my_bots(call.message.chat.id, user_id)
+
+
+@main_bot.callback_query_handler(
+    func=lambda call: call.data.startswith("bm:")
+)
+def bot_manage_open(call):
+    main_bot.answer_callback_query(call.id)
+    client_id = int(call.data.split(":", 1)[1])
+    show_bot_card(
+        call.message.chat.id, call.from_user.id, client_id,
+        call.message.message_id
+    )
+
+
+@main_bot.callback_query_handler(
+    func=lambda call: call.data.startswith("bm_off:")
+)
+def bot_disable(call):
+    client_id = int(call.data.split(":", 1)[1])
+    client = get_client_row(client_id)
+    if not client or client[1] != call.from_user.id:
+        main_bot.answer_callback_query(call.id, "Bot topilmadi.")
+        return
+    main_bot.answer_callback_query(call.id, "To'xtatildi")
+    set_client_active(client_id, False)
+    stop_customer_bot(client_id)
+    show_bot_card(
+        call.message.chat.id, call.from_user.id, client_id,
+        call.message.message_id
+    )
+
+
+@main_bot.callback_query_handler(
+    func=lambda call: call.data.startswith("bm_on:")
+)
+def bot_enable(call):
+    client_id = int(call.data.split(":", 1)[1])
+    client = get_client_row(client_id)
+    if not client or client[1] != call.from_user.id:
+        main_bot.answer_callback_query(call.id, "Bot topilmadi.")
+        return
+    main_bot.answer_callback_query(call.id, "Yoqildi")
+    set_client_active(client_id, True)
+    start_customer_bot(client)
+    show_bot_card(
+        call.message.chat.id, call.from_user.id, client_id,
+        call.message.message_id
+    )
+
+
+@main_bot.callback_query_handler(
+    func=lambda call: call.data.startswith("bm_name:")
+)
+def bot_rename_start(call):
+    client_id = int(call.data.split(":", 1)[1])
+    client = get_client_row(client_id)
+    if not client or client[1] != call.from_user.id:
+        main_bot.answer_callback_query(call.id, "Bot topilmadi.")
+        return
+    main_bot.answer_callback_query(call.id)
+    user_states[call.from_user.id] = {
+        "step": "rename_bot",
+        "client_id": client_id,
+        "owner_id": call.from_user.id,
+    }
+    main_bot.send_message(
+        call.message.chat.id,
+        f"Yangi nom yozing (2-60 belgi).\n\n"
+        f"Hozirgi nom: {md_escape(client[2])}\n\n"
+        "Bekor qilish: /cancel"
+    )
+
+
+@main_bot.callback_query_handler(
+    func=lambda call: call.data.startswith("bm_del:")
+)
+def bot_delete_ask(call):
+    client_id = int(call.data.split(":", 1)[1])
+    client = get_client_row(client_id)
+    if not client or client[1] != call.from_user.id:
+        main_bot.answer_callback_query(call.id, "Bot topilmadi.")
+        return
+    main_bot.answer_callback_query(call.id)
+    keyboard = types.InlineKeyboardMarkup()
+    keyboard.add(types.InlineKeyboardButton(
+        "Ha, o'chirish", callback_data=f"bm_delok:{client_id}"
+    ))
+    keyboard.add(types.InlineKeyboardButton(
+        "Yo'q, qoldirish", callback_data=f"bm:{client_id}"
+    ))
+    main_bot.edit_message_text(
+        f"🗑 **{md_escape(client[2])}** botini o'chirasizmi?\n\n"
+        "Barcha suhbat tarixi ham o'chadi, bot Telegram'dan javob "
+        "berishni to'xtatadi. Bu amalni qaytarib bo'lmaydi.",
+        call.message.chat.id,
+        call.message.message_id,
+        reply_markup=keyboard
+    )
+
+
+@main_bot.callback_query_handler(
+    func=lambda call: call.data.startswith("bm_delok:")
+)
+def bot_delete_confirm(call):
+    client_id = int(call.data.split(":", 1)[1])
+    client = get_client_row(client_id)
+    if not client or client[1] != call.from_user.id:
+        main_bot.answer_callback_query(call.id, "Bot topilmadi.")
+        return
+    main_bot.answer_callback_query(call.id, "O'chirildi")
+    state = user_states.get(call.from_user.id)
+    if state and state.get("client_id") == client_id:
+        user_states.pop(call.from_user.id, None)
+    name = client[2]
+    stop_customer_bot(client_id)
+    delete_client(client_id)
+    main_bot.edit_message_text(
+        f"✅ **{md_escape(name)}** o'chirildi.\n\n"
+        "Qolgan botlarni ko'rish: /mybots",
+        call.message.chat.id,
+        call.message.message_id
+    )
+    print("Bot o'chirildi:", client_id, name)
 
 
 @main_bot.callback_query_handler(func=lambda call: call.data == "show_tarif")
@@ -1678,6 +1945,28 @@ def process_message(message):
         state["description"] = value[:3000]
         state["step"] = "description"
         send_create_link(message.chat.id, user_id, reply_message=message)
+    elif step == "rename_bot":
+        client = get_client_row(state.get("client_id"))
+        if not client or client[1] != user_id:
+            user_states.pop(user_id, None)
+            main_bot.reply_to(message, "Bot topilmadi.")
+            return
+        name = value[:60].strip()
+        if len(name) < 2:
+            main_bot.reply_to(
+                message, "Nom kamida 2 belgidan iborat bo'lsin."
+            )
+            return
+        rename_client(client[0], name)
+        user_states.pop(user_id, None)
+        main_bot.reply_to(
+            message,
+            f"✅ Nom yangilandi: {md_escape(name)}\n"
+            "Bot bir necha soniyada yangi nom bilan ishlaydi."
+        )
+        threading.Thread(
+            target=restart_customer_bot, args=(client[0],), daemon=True
+        ).start()
     elif step == "managed_bot_wait":
         send_create_link(
             message.chat.id, user_id, reply_message=message, retry=True

@@ -31,7 +31,14 @@ BOT_TOKEN = os.getenv("BOT_TOKEN")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 MASTER_KEY = os.getenv("MASTER_KEY")
 
-MODEL = "gpt-4o-mini"
+# Provayder env orqali almashtiriladi: OpenAI, Gemini, Groq, DeepSeek — hammasi
+# OpenAI-mos API. Kalit tugasa faqat Railway o'zgaruvchilari yangilanadi.
+BASE_URL = os.getenv("BASE_URL", "").strip()
+MODEL = os.getenv("MODEL", "gpt-4o-mini")
+# Ovoz transkripsiyasi alohida provayderda bo'lishi mumkin (masalan Groq Whisper).
+STT_BASE_URL = os.getenv("STT_BASE_URL", "").strip()
+STT_API_KEY = os.getenv("STT_API_KEY", "").strip()
+STT_MODEL = os.getenv("STT_MODEL", "whisper-1").strip()
 DB_NAME = os.getenv("DB_PATH", "altron.db")
 
 _db_dir = os.path.dirname(DB_NAME)
@@ -1073,7 +1080,21 @@ def clear_history(client_id, chat_id):
 # ==========================================
 
 def transcribe_voice(ai, path):
-    """Ovozli xabarni matnga o'giradi (avval aniqroq model, keyin zaxira)."""
+    """Ovozli xabarni matnga o'giradi.
+
+    STT_* sozlangan bo'lsa — o'sha provayder (masalan Groq Whisper),
+    aks holda mijozi/asosiy klient orqali OpenAI transkripsiyasi.
+    """
+    if STT_BASE_URL and STT_API_KEY:
+        try:
+            stt = OpenAI(api_key=STT_API_KEY, base_url=STT_BASE_URL)
+            with open(path, "rb") as handle:
+                result = stt.audio.transcriptions.create(model=STT_MODEL, file=handle)
+            text = (getattr(result, "text", "") or "").strip()
+            if text:
+                return text
+        except Exception as error:
+            print("STT xatosi:", error)
     with open(path, "rb") as handle:
         try:
             result = ai.audio.transcriptions.create(
@@ -1105,8 +1126,11 @@ def customer_bot_worker(data):
 
         if api_mode == "own":
             api_key = decrypt(data[6])
+            # Mijozning shaxsiy kaliti — o'z provayderida ishlatiladi (odatda OpenAI).
+            base_url = os.getenv("OWN_API_BASE_URL", "").strip() or None
         else:
             api_key = OPENAI_API_KEY
+            base_url = BASE_URL or None
 
         if not api_key:
             print("API kalit topilmadi:", client_id)
@@ -1115,7 +1139,7 @@ def customer_bot_worker(data):
         customer_bot = telebot.TeleBot(token)
         with bots_lock:
             bot_instances[client_id] = customer_bot
-        ai = OpenAI(api_key=api_key)
+        ai = OpenAI(api_key=api_key, base_url=base_url)
         system_message = {
             "role": "system",
             "content": build_system_prompt(type_key, bot_name, description)
@@ -2877,7 +2901,7 @@ def process_message(message):
         except Exception:
             pass
         try:
-            test_ai = OpenAI(api_key=value)
+            test_ai = OpenAI(api_key=value, base_url=os.getenv("OWN_API_BASE_URL", "").strip() or None)
             test_ai.chat.completions.create(
                 model=MODEL,
                 messages=[{"role": "user", "content": "Reply OK"}],
@@ -3599,6 +3623,7 @@ if __name__ == "__main__":
     threading.Thread(target=daily_report_loop, daemon=True).start()
     threading.Thread(target=trial_reminder_loop, daemon=True).start()
     print("DB:", os.path.abspath(DB_NAME), "botlar:", len(get_clients()))
+    print(f"LLM: base={BASE_URL or 'openai'} model={MODEL} stt={STT_MODEL if STT_BASE_URL else 'openai'}")
     print("ALTRON AI ISHGA TUSHDI!")
     while True:
         try:

@@ -3534,8 +3534,14 @@ def start_landing_server():
                 self._send(_doc_html("taklifnoma.html", "Topilmadi"),
                            cache="public, max-age=300")
                 return
-            if path in ("/shablonlar", "/skriptlar"):
-                name = "shablonlar.md" if path == "/shablonlar" else "sotuv-skriptlari.md"
+            if path == "/video":
+                self._send(_doc_html("video.html", "Topilmadi"),
+                           cache="public, max-age=300")
+                return
+            if path in ("/shablonlar", "/skriptlar", "/video-skriptlar"):
+                name = {"shablonlar": "shablonlar.md",
+                        "skriptlar": "sotuv-skriptlari.md",
+                        "video-skriptlar": "video-skriptlar.md"}[path.lstrip("/")]
                 self._send(_doc_html(name, "Topilmadi"),
                            "text/plain; charset=utf-8", cache="public, max-age=300")
                 return

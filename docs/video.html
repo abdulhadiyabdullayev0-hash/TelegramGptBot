@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>ALTron AI — video uchun animatsiya</title>
+<meta name="theme-color" content="#070a14">
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{height:100%;background:#000;overflow:hidden}
+  body{display:grid;place-items:center;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}
+  /* 9:16 kadr — telefon ekraniga to'liq sig'adi */
+  #stage{
+    position:relative;width:min(100vw,calc(100vh*9/16));height:min(100vh,calc(100vw*16/9));
+    background:radial-gradient(120% 80% at 50% 0%,#1a1440 0%,#0a0f1f 55%,#070a14 100%);
+    overflow:hidden;display:flex;flex-direction:column;
+  }
+  .head{display:flex;align-items:center;gap:10px;padding:16px 16px 12px;border-bottom:1px solid rgba(255,255,255,.08)}
+  .av{width:38px;height:38px;border-radius:50%;background:linear-gradient(135deg,#7c5cff,#22d3ee);display:grid;place-items:center;font-weight:800;color:#fff;font-size:16px}
+  .nm{font-size:15px;font-weight:700;color:#fff;line-height:1.2}
+  .st{font-size:11.5px;color:#8ef0c4}
+  .chat{flex:1;display:flex;flex-direction:column;gap:9px;padding:14px 14px 18px;overflow:hidden}
+  .m{max-width:84%;padding:11px 14px;border-radius:15px;font-size:14.5px;line-height:1.45;color:#eef2fb;
+     opacity:0;transform:translateY(10px) scale(.97);transition:.32s cubic-bezier(.2,.8,.3,1)}
+  .m.on{opacity:1;transform:none}
+  .in{align-self:flex-start;background:#18213a;border:1px solid rgba(255,255,255,.08);border-bottom-left-radius:5px}
+  .out{align-self:flex-end;background:#33456e;border-bottom-right-radius:5px}
+  .dots{display:inline-flex;gap:4px;padding:2px 0}
+  .dots i{width:6px;height:6px;border-radius:50%;background:#8f9db8;animation:b 1s infinite}
+  .dots i:nth-child(2){animation-delay:.18s}.dots i:nth-child(3){animation-delay:.36s}
+  @keyframes b{0%,60%,100%{opacity:.25}30%{opacity:1}}
+  /* bildirishnoma — eng muhim kadr */
+  .notif{
+    position:absolute;left:14px;right:14px;bottom:16px;background:rgba(20,28,48,.96);
+    border:1px solid rgba(124,92,255,.5);border-radius:16px;padding:13px 15px;
+    box-shadow:0 18px 44px rgba(0,0,0,.55);opacity:0;transform:translateY(26px) scale(.96);
+    transition:.4s cubic-bezier(.2,.8,.3,1)
+  }
+  .notif.on{opacity:1;transform:none}
+  .notif b{display:block;font-size:12px;letter-spacing:.07em;text-transform:uppercase;color:#a99bff;margin-bottom:5px}
+  .notif p{font-size:15px;color:#fff;font-weight:600;line-height:1.35}
+  .notif span{font-size:12.5px;color:#8f9db8}
+  .end{
+    position:absolute;inset:0;display:grid;place-content:center;text-align:center;gap:12px;padding:26px;
+    background:radial-gradient(70% 50% at 50% 40%,rgba(124,92,255,.35),rgba(7,10,20,.94));
+    opacity:0;transition:.45s
+  }
+  .end.on{opacity:1}
+  .end h1{font-size:29px;line-height:1.15;letter-spacing:-.6px;color:#fff}
+  .end h1 em{font-style:normal;background:linear-gradient(90deg,#a99bff,#22d3ee);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+  .end p{font-size:15px;color:#c7d2e6}
+  .end .url{margin-top:6px;font-size:15px;font-weight:700;color:#fff;background:rgba(124,92,255,.22);
+    border:1px solid rgba(124,92,255,.5);padding:11px 18px;border-radius:12px;display:inline-block}
+  .count{position:absolute;inset:0;display:grid;place-items:center;background:#070a14;z-index:9;
+    font-size:120px;font-weight:800;color:#fff;transition:.3s}
+  .count.off{opacity:0;pointer-events:none}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="head">
+    <div class="av">M</div>
+    <div><div class="nm">Moda Style</div><div class="st">onlayn · 24/7</div></div>
+  </div>
+  <div class="chat" id="chat"></div>
+
+  <div class="notif" id="notif">
+    <b>🔔 Yangi buyurtma</b>
+    <p>Ali — qora palto, L o'lcham</p>
+    <span>Tel: 90 123 45 67 · hozir</span>
+  </div>
+
+  <div class="end" id="end">
+    <h1>Shunday bot <em>5 daqiqada</em><br>tayyor bo'ladi</h1>
+    <p>Mijoz yozadi — bot darhol javob beradi</p>
+    <div class="url">altronai.uz</div>
+  </div>
+
+  <div class="count" id="count">3</div>
+</div>
+
+<script>
+const chat = document.getElementById("chat");
+const notif = document.getElementById("notif");
+const end = document.getElementById("end");
+const count = document.getElementById("count");
+
+const SCRIPT = [
+  { t: 900,  side: "in",  text: "Assalomu alaykum, qora palto bormi?" },
+  { t: 900,  side: "in",  typing: true },
+  { t: 1500, side: "in",  text: "Ha! Qora palto bor — 450 000 so'm.\nO'lchamingiz qaysi? S dan XXL gacha bor 😊" },
+  { t: 1600, side: "out", text: "L o'lcham kerak. Olsam bo'ladimi?" },
+  { t: 900,  side: "in",  typing: true },
+  { t: 1500, side: "in",  text: "Albatta! Ism va telefon raqamingizni yozing 🙂" },
+  { t: 1700, side: "out", text: "Ali, 90 123 45 67" },
+  { t: 900,  side: "in",  typing: true },
+  { t: 1500, side: "in",  text: "Rahmat, Ali! Buyurtma qabul qilindi ✅ Ertaga yetkazamiz." },
+  { t: 1100, notif: true },
+  { t: 3200, end: true }
+];
+
+function bubble(side, html, typing) {
+  const d = document.createElement("div");
+  d.className = "m " + side;
+  d.innerHTML = typing ? '<span class="dots"><i></i><i></i><i></i></span>' : html.replace(/\n/g, "<br>");
+  chat.appendChild(d);
+  requestAnimationFrame(() => d.classList.add("on"));
+  chat.scrollTop = chat.scrollHeight;
+  return d;
+}
+
+function reset() {
+  chat.innerHTML = "";
+  notif.classList.remove("on");
+  end.classList.remove("on");
+}
+
+async function run() {
+  reset();
+  let total = 0;
+  for (const step of SCRIPT) {
+    total += step.t;
+    await new Promise(r => setTimeout(r, step.t));
+    if (step.typing) bubble(step.side, "", true);
+    else if (step.text) {
+      const last = chat.lastElementChild;
+      if (last && last.querySelector(".dots")) last.remove();
+      bubble(step.side, step.text);
+    }
+    if (step.notif) notif.classList.add("on");
+    if (step.end) { end.classList.add("on"); }
+  }
+  await new Promise(r => setTimeout(r, 2600));
+  run();  // uzluksiz sikl — yozib olish oson
+}
+
+(async function start() {
+  for (const n of ["3", "2", "1"]) {
+    count.textContent = n;
+    await new Promise(r => setTimeout(r, 700));
+  }
+  count.classList.add("off");
+  run();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>ALTron AI — jonli demo</title>
+<meta name="description" content="ALTron AI botlarining jonli demosi: o'quv markazi, kiyim do'koni, to'yxona va avtoservis uchun AI bot.">
+<meta property="og:title" content="ALTron AI — jonli demo">
+<meta property="og:description" content="Mijoz yozadi, bot darhol javob beradi. O'zingiz sinab ko'ring.">
+<meta property="og:image" content="https://altronai.uz/logo.jpg">
+<meta name="theme-color" content="#070a14">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='24' fill='%237c5cff'/><text x='50' y='68' font-size='52' text-anchor='middle' fill='white' font-family='Arial'>A</text></svg>">
+<style>
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  :root{
+    --bg:#070a14;--card:#0e1526;--card2:#131c30;--line:rgba(255,255,255,.09);
+    --txt:#eef2fb;--muted:#8f9db8;--acc:#7c5cff;--acc2:#22d3ee;--user:#2b3a5c;
+  }
+  html,body{height:100%}
+  body{
+    background:radial-gradient(900px 500px at 50% -180px,rgba(124,92,255,.28),transparent 65%),var(--bg);
+    color:var(--txt);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;
+    display:flex;flex-direction:column;min-height:100vh;min-height:100dvh;
+  }
+  header{display:flex;align-items:center;justify-content:space-between;padding:14px 16px 8px;gap:10px}
+  .logo{font-weight:800;letter-spacing:-.4px;font-size:18px}
+  .logo span{background:linear-gradient(90deg,var(--acc),var(--acc2));-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+  .badge{font-size:11px;color:#c9b8ff;border:1px solid rgba(124,92,255,.45);background:rgba(124,92,255,.12);padding:5px 10px;border-radius:99px;white-space:nowrap}
+  .tabs{display:flex;gap:8px;overflow-x:auto;padding:6px 16px 12px;scrollbar-width:none}
+  .tabs::-webkit-scrollbar{display:none}
+  .tab{flex:0 0 auto;border:1px solid var(--line);background:rgba(255,255,255,.03);color:var(--muted);
+    padding:9px 14px;border-radius:99px;font-size:13px;font-weight:600;cursor:pointer;transition:.15s}
+  .tab.on{color:#fff;border-color:transparent;background:linear-gradient(135deg,var(--acc),#5b8bff);box-shadow:0 6px 18px rgba(124,92,255,.35)}
+  main{flex:1;display:flex;flex-direction:column;min-height:0;padding:0 12px}
+  .chat{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:6px 4px 14px;scroll-behavior:smooth}
+  .msg{max-width:86%;padding:11px 14px;border-radius:16px;font-size:14.5px;line-height:1.5;white-space:pre-wrap;word-wrap:break-word;animation:pop .18s ease-out}
+  @keyframes pop{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+  .bot{align-self:flex-start;background:var(--card2);border:1px solid var(--line);border-bottom-left-radius:6px}
+  .me{align-self:flex-end;background:var(--user);border-bottom-right-radius:6px}
+  .typing{align-self:flex-start;display:flex;gap:4px;padding:14px 16px;background:var(--card2);border:1px solid var(--line);border-radius:16px;border-bottom-left-radius:6px}
+  .typing i{width:6px;height:6px;border-radius:50%;background:var(--muted);animation:blink 1.2s infinite}
+  .typing i:nth-child(2){animation-delay:.2s}.typing i:nth-child(3){animation-delay:.4s}
+  @keyframes blink{0%,60%,100%{opacity:.25}30%{opacity:1}}
+  .chips{display:flex;gap:8px;overflow-x:auto;padding:0 4px 10px;scrollbar-width:none}
+  .chips::-webkit-scrollbar{display:none}
+  .chip{flex:0 0 auto;font-size:12.5px;color:var(--txt);background:rgba(255,255,255,.05);border:1px solid var(--line);
+    padding:8px 12px;border-radius:99px;cursor:pointer;white-space:nowrap}
+  .chip:active{background:rgba(124,92,255,.25)}
+  form{display:flex;gap:8px;padding:8px 4px calc(10px + env(safe-area-inset-bottom))}
+  input{flex:1;min-width:0;background:var(--card);border:1px solid var(--line);color:var(--txt);
+    padding:13px 15px;border-radius:14px;font-size:15px;outline:none}
+  input:focus{border-color:rgba(124,92,255,.6)}
+  button.send{width:50px;border:0;border-radius:14px;background:linear-gradient(135deg,var(--acc),#5b8bff);color:#fff;font-size:18px;cursor:pointer}
+  button.send:disabled{opacity:.5}
+  footer{padding:10px 16px calc(16px + env(safe-area-inset-bottom));text-align:center;border-top:1px solid var(--line);background:rgba(7,10,20,.75);backdrop-filter:blur(8px)}
+  footer p{font-size:12.5px;color:var(--muted);margin-bottom:8px}
+  .cta{display:inline-block;background:linear-gradient(135deg,var(--acc),#5b8bff);color:#fff;text-decoration:none;
+    font-weight:700;font-size:14px;padding:12px 20px;border-radius:12px;box-shadow:0 8px 22px rgba(124,92,255,.35)}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">ALT<span>ron</span> AI</div>
+  <div class="badge">● Jonli demo</div>
+</header>
+
+<div class="tabs" id="tabs"></div>
+
+<main>
+  <div class="chat" id="chat"></div>
+  <div class="chips" id="chips"></div>
+  <form id="form" autocomplete="off">
+    <input id="input" placeholder="Xabar yozing..." maxlength="500" enterkeyhint="send">
+    <button class="send" id="send" type="submit" aria-label="Yuborish">➤</button>
+  </form>
+</main>
+
+<footer>
+  <p>Shu kabi botni o'zingizga 3 kunda tayyorlaymiz — 7 kun bepul</p>
+  <a class="cta" href="https://t.me/Altron_Abdulhadiy_bot" target="_blank" rel="noopener">Botni olish →</a>
+</footer>
+
+<script>
+const NICHE = {
+  oquv: {
+    tab: "🎓 O'quv markazi",
+    hi: "Assalomu alaykum! \"Nur Ta'lim\" o'quv markazi. Kurslar, narxlar va jadval bo'yicha yordam beraman. Qaysi kurs qiziqtiradi?",
+    chips: ["Ingliz tili narxi qancha?", "IELTS guruhingiz bormi?", "Bepul sinov darsi bormi?", "Manzilingiz qayerda?"]
+  },
+  kiyim: {
+    tab: "👗 Kiyim do'koni",
+    hi: "Salom! \"Moda Style\" do'koniga xush kelibsiz 👋 Model, o'lcham yoki narx bo'yicha yordam beraman.",
+    chips: ["Qora palto bormi?", "O'lchamlar qanday?", "Yetkazib berasizmi?", "Narxlar qancha?"]
+  },
+  toyxona: {
+    tab: "🎉 To'yxona",
+    hi: "Assalomu alaykum! \"Oq Saroy\" to'yxonasi. Bo'sh kunlar, narxlar va bron bo'yicha ma'lumot beraman. To'y sanasi qachon?",
+    chips: ["Narxlar qancha?", "300 kishiga joy bormi?", "Bo'sh kunlar bormi?", "Avans qancha?"]
+  },
+  avto: {
+    tab: "🔧 Avtoservis",
+    hi: "Assalomu alaykum! \"Tez Avto\" servisi. Xizmat narxlari va navbatga yozilish bo'yicha yordam beraman. Mashinangiz qanday?",
+    chips: ["Moy almashtirish qancha?", "Bugun navbat bormi?", "Diagnostika qancha?", "Ish vaqtingiz qachon?"]
+  }
+};
+
+const state = { niche: "oquv", history: {}, busy: false };
+const $ = (id) => document.getElementById(id);
+const chat = $("chat"), input = $("input"), send = $("send");
+
+Object.entries(NICHE).forEach(([key, cfg]) => {
+  const b = document.createElement("button");
+  b.className = "tab" + (key === state.niche ? " on" : "");
+  b.textContent = cfg.tab;
+  b.dataset.niche = key;
+  b.onclick = () => switchNiche(key);
+  $("tabs").appendChild(b);
+});
+
+function switchNiche(key) {
+  state.niche = key;
+  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t.dataset.niche === key));
+  render();
+}
+
+function render() {
+  const cfg = NICHE[state.niche];
+  chat.innerHTML = "";
+  add("bot", cfg.hi, false);
+  const hist = state.history[state.niche] || [];
+  hist.forEach(m => add(m.role === "user" ? "me" : "bot", m.content, false));
+  renderChips();
+  chat.scrollTop = chat.scrollHeight;
+}
+
+function renderChips() {
+  const box = $("chips");
+  box.innerHTML = "";
+  NICHE[state.niche].chips.forEach(text => {
+    const c = document.createElement("button");
+    c.className = "chip";
+    c.type = "button";
+    c.textContent = text;
+    c.onclick = () => { input.value = text; sendMessage(); };
+    box.appendChild(c);
+  });
+}
+
+function add(role, text, animate = true) {
+  const d = document.createElement("div");
+  d.className = "msg " + role;
+  d.textContent = text;
+  if (!animate) d.style.animation = "none";
+  chat.appendChild(d);
+  chat.scrollTop = chat.scrollHeight;
+  return d;
+}
+
+function showTyping() {
+  const d = document.createElement("div");
+  d.className = "typing";
+  d.id = "typing";
+  d.innerHTML = "<i></i><i></i><i></i>";
+  chat.appendChild(d);
+  chat.scrollTop = chat.scrollHeight;
+}
+
+function hideTyping() {
+  const t = $("typing");
+  if (t) t.remove();
+}
+
+async function sendMessage() {
+  const text = input.value.trim();
+  if (!text || state.busy) return;
+  input.value = "";
+  state.busy = true; send.disabled = true;
+  add("me", text);
+  const hist = state.history[state.niche] || (state.history[state.niche] = []);
+  hist.push({ role: "user", content: text });
+  showTyping();
+  try {
+    const res = await fetch("/api/demo", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ niche: state.niche, messages: hist.slice(-8) })
+    });
+    const data = await res.json();
+    hideTyping();
+    const reply = data.reply || data.error || "Kechirasiz, javob olib bo'lmadi.";
+    add("bot", reply);
+    hist.push({ role: "assistant", content: reply });
+  } catch (e) {
+    hideTyping();
+    add("bot", "Aloqa uzildi. Iltimos, qayta urinib ko'ring.");
+  } finally {
+    state.busy = false; send.disabled = false;
+    input.focus();
+  }
+}
+
+$("form").onsubmit = (e) => { e.preventDefault(); sendMessage(); };
+render();
+</script>
+</body>
+</html>

@@ -3129,6 +3129,123 @@ def _landing_html():
             "</p></body></html>")
 
 
+DOCS_PATHS = [
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "docs"),
+    os.path.join(os.getcwd(), "docs"),
+]
+
+
+def _doc_html(name, fallback):
+    for base in DOCS_PATHS:
+        try:
+            with open(os.path.join(base, name), "r", encoding="utf-8") as handle:
+                return handle.read()
+        except OSError:
+            continue
+    return fallback
+
+
+# Demo chatbotlari: sotuv ko'rsatuvida ishlatiladi. Bilim faqat shu yerda —
+# model o'zidan narx yoki fakt o'ylab topmasligi kerak.
+DEMO_PROMPTS = {
+    "oquv": (
+        "Sen \"Nur Ta'lim\" o'quv markazining Telegram botisan. O'zbek tilida, "
+        "samimiy va qisqa (2-4 gap) javob ber.\n"
+        "Kurslar: Ingliz tili (A1-C1), IELTS, Rus tili, Matematika, Dasturlash (Python).\n"
+        "Narxlar: guruhda 450 000 so'm/oy; IELTS 600 000 so'm/oy; individual 900 000 so'm/oy.\n"
+        "Jadval: ertalabki 8:00-10:00, kechki 17:00-19:00, shanba-yakshanba 10:00-13:00.\n"
+        "Har bir yangi o'quvchiga BEPUL sinov darsi bor. Manzil: tuman markazi, "
+        "\"Navruz\" savdo markazi, 2-qavat. To'lov: naqd yoki karta, oy boshida.\n"
+        "Qoidalar: narxni faqat shu ro'yxatdan ayt, boshqa raqam o'ylab topma. "
+        "Kurs tanlashga yordam ber va darajasini so'ra. Yozilishni xohlasa ism va "
+        "telefon raqamini so'ra, keyin \"Rahmat, administratorimiz tez orada "
+        "bog'lanadi\" deb javob ber. Bilmagan narsaga \"aniqlashtirib aytaman, "
+        "telefoningizni qoldiring\" deb javob ber."
+    ),
+    "kiyim": (
+        "Sen \"Moda Style\" kiyim do'konining Telegram botisan. O'zbek tilida, "
+        "qisqa (2-4 gap) va do'stona javob ber.\n"
+        "Assortiment: ayollar va erkaklar kiyimi, o'lchamlar S-XXL.\n"
+        "Narxlar: ko'ylak 180-320 ming, palto 450-650 ming, jinsi 220-350 ming, "
+        "futbolka 120-180 ming so'm.\n"
+        "Yetkazib berish: shahar bo'ylab 15 000 so'm, 1-2 kunda; 500 000 so'mdan "
+        "yuqori xaridga bepul. To'lov: naqd yoki karta, yetkazib berganda. "
+        "Qaytarish: 3 kun ichida, kiyilmagan holatda. Ish vaqti: 9:00-20:00.\n"
+        "Qoidalar: aniq model, o'lcham va rangni so'ra. Sklad mavjudligini "
+        "o'zingcha tasdiqlamang — \"bugun tekshirib aytamiz\" deb javob ber. "
+        "Buyurtma bo'lsa ism, telefon va manzilni so'ra."
+    ),
+    "toyxona": (
+        "Sen \"Oq Saroy\" to'yxonasining botisan. O'zbek tilida, hurmat bilan va "
+        "qisqa (2-4 gap) javob ber.\n"
+        "Sig'im: 400 o'ringacha, 2 ta zal.\n"
+        "Narx: 1 kishi uchun 120 000 so'm (milliy taomlar menyusi); dushanba-"
+        "payshanba kunlari 10% chegirma.\n"
+        "Smenalar: kunduzgi 11:00-16:00, kechki 18:00-23:00. Avans: umumiy "
+        "summaning 30%. Karnay-surnay, tort va bezatish alohida narxda.\n"
+        "Qoidalar: bron uchun sana, mehmonlar soni, ism va telefonni so'ra. "
+        "Bo'sh kunlar haqida aniq ma'lumot berma — \"administrator tekshirib "
+        "aytadi\" deb javob ber. Narxni faqat yuqoridagidan ayt."
+    ),
+    "avto": (
+        "Sen \"Tez Avto\" servisining botisan. O'zbek tilida, aniq va qisqa "
+        "(2-4 gap) javob ber.\n"
+        "Xizmatlar va narxlar: moy va filtr almashtirish 150 000, tormoz "
+        "kolodkalari 250 000, kompyuter diagnostikasi 100 000, konditsioner "
+        "tozalash 200 000, g'ildirak balansi 60 000 so'm.\n"
+        "Ish vaqti: dushanba-shanba 9:00-19:00, yakshanba dam olish. Navbat "
+        "odatda 1-2 soat, oldindan yozib qo'yish mumkin. Ish uchun kafolat 3 oy.\n"
+        "Qoidalar: narxni faqat ro'yxatdan ayt. Nosozlikni tushunish uchun "
+        "mashina markasi va belgisini so'ra. Yozilishni xohlasa ism va telefonni "
+        "so'ra, keyin \"Rahmat, navbatga yozdim, ustamiz bog'lanadi\" deb javob ber."
+    ),
+}
+
+_demo_lock = threading.Lock()
+_demo_usage = {"day": "", "total": 0, "ips": {}}
+DEMO_DAILY_TOTAL = int(os.getenv("DEMO_DAILY_TOTAL", "400"))
+DEMO_DAILY_PER_IP = int(os.getenv("DEMO_DAILY_PER_IP", "30"))
+
+
+def demo_reply(niche, messages, ip):
+    """Demo chat uchun javob. (matn, xato) qaytaradi."""
+    if niche not in DEMO_PROMPTS:
+        return None, "Noma'lum bo'lim"
+    clean = []
+    for item in (messages or [])[-8:]:
+        role = item.get("role")
+        text = str(item.get("content") or "")[:800]
+        if role in ("user", "assistant") and text:
+            clean.append({"role": role, "content": text})
+    if not clean:
+        return None, "Xabar bo'sh"
+
+    today = datetime.now(TASHKENT_TZ).strftime("%Y-%m-%d")
+    with _demo_lock:
+        if _demo_usage["day"] != today:
+            _demo_usage.update({"day": today, "total": 0, "ips": {}})
+        if _demo_usage["total"] >= DEMO_DAILY_TOTAL:
+            return None, "Bugungi demo limiti tugadi, ertaga urinib ko'ring"
+        if _demo_usage["ips"].get(ip, 0) >= DEMO_DAILY_PER_IP:
+            return None, "Sizning limitingiz tugadi, ertaga urinib ko'ring"
+        _demo_usage["total"] += 1
+        _demo_usage["ips"][ip] = _demo_usage["ips"].get(ip, 0) + 1
+
+    try:
+        ai = OpenAI(api_key=OPENAI_API_KEY, base_url=BASE_URL or None)
+        response = ai.chat.completions.create(
+            model=MODEL,
+            messages=[{"role": "system", "content": DEMO_PROMPTS[niche]}, *clean],
+            max_tokens=320,
+            temperature=0.4,
+        )
+        reply = (response.choices[0].message.content or "").strip()
+        return (reply or None), (None if reply else "Javob bo'sh chiqdi")
+    except Exception as error:
+        print("Demo xatosi:", error)
+        return None, "Server band, birozdan keyin urinib ko'ring"
+
+
 # ==========================================
 # 10.2. MINI APP — BOSHQARUV PANELI
 # ==========================================
@@ -3409,6 +3526,19 @@ def start_landing_server():
             if path == "/app":
                 self._send(_panel_html())
                 return
+            if path == "/demo":
+                self._send(_doc_html("demo.html", "Demo topilmadi"),
+                           cache="public, max-age=300")
+                return
+            if path in ("/taklifnoma", "/taklifnoma.html"):
+                self._send(_doc_html("taklifnoma.html", "Topilmadi"),
+                           cache="public, max-age=300")
+                return
+            if path in ("/shablonlar", "/skriptlar"):
+                name = "shablonlar.md" if path == "/shablonlar" else "sotuv-skriptlari.md"
+                self._send(_doc_html(name, "Topilmadi"),
+                           "text/plain; charset=utf-8", cache="public, max-age=300")
+                return
             if path == "/health":
                 self._json({
                     "ok": True,
@@ -3465,10 +3595,33 @@ def start_landing_server():
                 return
             self._send("Topilmadi", status=404)
 
+        def _handle_demo(self):
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                payload = json.loads(self.rfile.read(min(length, 20000)) or b"{}")
+            except Exception:
+                self._json({"error": "Noto'g'ri so'rov"}, 400)
+                return
+            forwarded = self.headers.get("X-Forwarded-For") or ""
+            ip = (forwarded.split(",")[0].strip() or self.client_address[0])
+            reply, error = demo_reply(
+                str(payload.get("niche") or ""),
+                payload.get("messages") or [],
+                ip,
+            )
+            if error:
+                self._json({"error": error}, 429 if "limit" in error else 400)
+            else:
+                self._json({"reply": reply})
+
         def do_POST(self):
             from urllib.parse import urlparse
 
-            if urlparse(self.path).path != "/api/answer":
+            path = urlparse(self.path).path
+            if path == "/api/demo":
+                self._handle_demo()
+                return
+            if path != "/api/answer":
                 self._send("Topilmadi", status=404)
                 return
             owner_id = self._owner(self.headers.get("X-Init-Data", ""))

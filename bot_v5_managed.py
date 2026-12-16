@@ -62,11 +62,9 @@ PERIOD_DAYS = 30
 TASHKENT_TZ = timezone(timedelta(hours=5))
 REPORT_HOUR = 21
 
-# Mini App manzili. Railway domeni ishlaydi; altronai.uz aktivlashgach
-# WEBAPP_BASE env o'zgaruvchisi orqali almashtiramiz.
-WEBAPP_BASE = os.getenv(
-    "WEBAPP_BASE", "https://worker-production-48953a64.up.railway.app"
-)
+# Mini App manzili. altronai.uz asosiy domen.
+WEBAPP_BASE = os.getenv("WEBAPP_BASE", "https://altronai.uz")
+START_TS = time.time()
 
 ADMIN_IDS = {
     int(item)
@@ -3410,6 +3408,40 @@ def start_landing_server():
                 return
             if path == "/app":
                 self._send(_panel_html())
+                return
+            if path == "/health":
+                self._json({
+                    "ok": True,
+                    "bots": len(get_clients()),
+                    "model": MODEL,
+                    "provider": BASE_URL or "openai",
+                    "uptime_sec": int(time.time() - START_TS),
+                })
+                return
+            if path == "/logo.jpg":
+                try:
+                    with open(LOGO_PATH, "rb") as handle:
+                        self._send(handle.read(), "image/jpeg",
+                                   cache="public, max-age=86400")
+                except OSError:
+                    self._send("Topilmadi", status=404)
+                return
+            if path == "/robots.txt":
+                self._send(
+                    "User-agent: *\nAllow: /\n"
+                    f"Sitemap: {WEBAPP_BASE}/sitemap.xml\n",
+                    "text/plain; charset=utf-8", cache="public, max-age=86400"
+                )
+                return
+            if path == "/sitemap.xml":
+                self._send(
+                    '<?xml version="1.0" encoding="UTF-8"?>'
+                    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+                    f"<url><loc>{WEBAPP_BASE}/</loc></url>"
+                    f"<url><loc>{WEBAPP_BASE}/app</loc></url>"
+                    "</urlset>",
+                    "application/xml; charset=utf-8", cache="public, max-age=86400"
+                )
                 return
             if path.startswith("/api/"):
                 query = parse_qs(parsed.query)

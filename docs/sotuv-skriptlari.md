@@ -40,11 +40,12 @@ javob oladi. Bugun 10 daqiqada ko'rsatib beraman, vaqtiz bo'lsa?
 ```
 250 000 so'm/oy — 7 kun bepul sinovdan keyin.
 
-Ichida: 24/7 javob, buyurtma qabul qilish, sizga Telegram'ga xabar,
-kunlik hisobot. O'rnatish va sozlash bizdan, sizdan hech qanday texnik ish
-kerak emas.
+Ikki xil qilib beramiz:
+1) O'zingiz yasaysiz — bot ichida 5 daqiqada, bepul
+2) Biz tayyorlab beramiz — 300 000 so'm bir marta, 1-2 kunda tayyor
 
-Avval ko'rsatib beraymi? 2 daqiqa vaqt oladi.
+Ikkinchisini tavsiya qilaman: siz hech narsa qilmaysiz, savollaringizni
+yig'ib, matnni o'zim yozib beraman. Avval ko'rsatib beraymi? 2 daqiqa.
 ```
 
 **Nega ishlaydi:** narx aniq, qiymat sanab berilgan, keyingi qadam kichik.

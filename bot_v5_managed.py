@@ -1090,7 +1090,7 @@ def text_to_speech(text, voice=None, rate=None):
     if not TTS_ENABLED or not text:
         return None
     voice = voice if voice in TTS_VOICES else TTS_VOICE
-    rate = rate if rate in TTS_RATES else None
+    rate = rate if rate in TTS_RATES else "+0%"
     clean = re.sub(r"[*_`#>|]+", " ", text)
     clean = re.sub(r"\s+", " ", clean).strip()[:600]
     if not clean:

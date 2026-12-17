@@ -35,7 +35,10 @@
   .chat{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:6px 4px 14px;scroll-behavior:smooth}
   .msg{max-width:86%;padding:11px 14px;border-radius:16px;font-size:14.5px;line-height:1.5;white-space:pre-wrap;word-wrap:break-word;animation:pop .18s ease-out}
   @keyframes pop{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
-  .bot{align-self:flex-start;background:var(--card2);border:1px solid var(--line);border-bottom-left-radius:6px}
+  .bot{align-self:flex-start;background:var(--card2);border:1px solid var(--line);border-bottom-left-radius:6px;position:relative;padding-right:38px}
+  .spk{position:absolute;right:8px;bottom:8px;width:26px;height:26px;border-radius:50%;border:1px solid var(--line);
+    background:rgba(124,92,255,.16);color:#c9b8ff;font-size:12px;line-height:1;cursor:pointer;display:grid;place-items:center}
+  .spk:disabled{opacity:.6}
   .me{align-self:flex-end;background:var(--user);border-bottom-right-radius:6px}
   .typing{align-self:flex-start;display:flex;gap:4px;padding:14px 16px;background:var(--card2);border:1px solid var(--line);border-radius:16px;border-bottom-left-radius:6px}
   .typing i{width:6px;height:6px;border-radius:50%;background:var(--muted);animation:blink 1.2s infinite}
@@ -149,11 +152,47 @@ function renderChips() {
 function add(role, text, animate = true) {
   const d = document.createElement("div");
   d.className = "msg " + role;
-  d.textContent = text;
+  const span = document.createElement("span");
+  span.textContent = text;
+  d.appendChild(span);
+  if (role === "bot") {
+    const b = document.createElement("button");
+    b.className = "spk";
+    b.type = "button";
+    b.title = "Ovozda eshitish";
+    b.textContent = "🔊";
+    b.onclick = () => playVoice(text, b);
+    d.appendChild(b);
+  }
   if (!animate) d.style.animation = "none";
   chat.appendChild(d);
   chat.scrollTop = chat.scrollHeight;
   return d;
+}
+
+let audioEl = null;
+async function playVoice(text, btn) {
+  if (btn.disabled) return;
+  btn.disabled = true;
+  btn.textContent = "⏳";
+  try {
+    const res = await fetch("/api/tts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text })
+    });
+    if (!res.ok) throw new Error("tts");
+    const blob = await res.blob();
+    if (audioEl) { audioEl.pause(); URL.revokeObjectURL(audioEl.src); }
+    audioEl = new Audio(URL.createObjectURL(blob));
+    audioEl.onended = () => { btn.textContent = "🔊"; };
+    await audioEl.play();
+    btn.textContent = "🔊";
+  } catch (e) {
+    btn.textContent = "🔇";
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 function showTyping() {

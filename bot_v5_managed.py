@@ -1,4 +1,5 @@
 import html
+import io
 import json
 import os
 import random
@@ -65,6 +66,10 @@ REPORT_HOUR = 21
 # Mini App manzili. altronai.uz asosiy domen.
 WEBAPP_BASE = os.getenv("WEBAPP_BASE", "https://altronai.uz")
 START_TS = time.time()
+
+# Ovozli javob (TTS). edge-tts bepul, o'zbek ovozi bilan ishlaydi.
+TTS_ENABLED = os.getenv("TTS_ENABLED", "1") != "0"
+TTS_VOICE = os.getenv("TTS_VOICE", "uz-UZ-MadinaNeural")
 
 ADMIN_IDS = {
     int(item)
@@ -1077,6 +1082,35 @@ def clear_history(client_id, chat_id):
 # 4. MIJOZ BOTINI ISHGA TUSHIRISH
 # ==========================================
 
+def text_to_speech(text):
+    """Matnni o'zbek ovoziga o'giradi. Xato bo'lsa None qaytaradi."""
+    if not TTS_ENABLED or not text:
+        return None
+    clean = re.sub(r"[*_`#>|]+", " ", text)
+    clean = re.sub(r"\s+", " ", clean).strip()[:600]
+    if not clean:
+        return None
+    try:
+        import asyncio
+
+        import edge_tts
+
+        async def _synth():
+            audio = bytearray()
+            async for chunk in edge_tts.Communicate(
+                clean, TTS_VOICE
+            ).stream():
+                if chunk["type"] == "audio":
+                    audio.extend(chunk["data"])
+            return bytes(audio)
+
+        data = asyncio.run(_synth())
+        return data or None
+    except Exception as error:
+        print("TTS xatosi:", error)
+        return None
+
+
 def transcribe_voice(ai, path):
     """Ovozli xabarni matnga o'giradi.
 
@@ -1254,7 +1288,7 @@ def customer_bot_worker(data):
             clear_history(client_id, message.chat.id)
             customer_bot.reply_to(message, "Suhbat tarixi tozalandi.")
 
-        def handle_question(message, question):
+        def handle_question(message, question, as_voice=False):
             chat_id = message.chat.id
             question = (question or "").strip()
             if not question:
@@ -1389,6 +1423,15 @@ def customer_bot_worker(data):
                 save_message(client_id, chat_id, "user", question)
                 save_message(client_id, chat_id, "assistant", result)
                 customer_bot.reply_to(message, result)
+                if as_voice:
+                    audio = text_to_speech(result)
+                    if audio:
+                        try:
+                            customer_bot.send_voice(
+                                chat_id, io.BytesIO(audio)
+                            )
+                        except Exception as voice_error:
+                            print("Ovoz yuborilmadi:", client_id, voice_error)
                 bump_stat(owner_id, client_id, "messages")
                 if needs_owner and notify_enabled and not lead_saved:
                     bump_stat(owner_id, client_id, "unresolved")
@@ -1454,7 +1497,7 @@ def customer_bot_worker(data):
                 )
                 return
             print("Ovoz:", bot_name, chat_id, text[:80])
-            handle_question(message, text)
+            handle_question(message, text, as_voice=True)
 
         print("Mijoz boti ishga tushdi:", bot_name, f"({type_key})")
         customer_bot.infinity_polling(
@@ -3202,9 +3245,30 @@ DEMO_PROMPTS = {
 }
 
 _demo_lock = threading.Lock()
-_demo_usage = {"day": "", "total": 0, "ips": {}}
+_demo_usage = {"day": "", "total": 0, "ips": {}, "tts": {}}
 DEMO_DAILY_TOTAL = int(os.getenv("DEMO_DAILY_TOTAL", "400"))
 DEMO_DAILY_PER_IP = int(os.getenv("DEMO_DAILY_PER_IP", "30"))
+TTS_DAILY_PER_IP = int(os.getenv("TTS_DAILY_PER_IP", "40"))
+
+
+def demo_quota(ip, kind="chat"):
+    """Kunlik va IP bo'yicha limitni tekshiradi va hisoblaydi."""
+    today = datetime.now(TASHKENT_TZ).strftime("%Y-%m-%d")
+    with _demo_lock:
+        if _demo_usage["day"] != today:
+            _demo_usage.update(
+                {"day": today, "total": 0, "ips": {}, "tts": {}}
+            )
+        bucket = _demo_usage["ips"] if kind == "chat" else _demo_usage["tts"]
+        limit = DEMO_DAILY_PER_IP if kind == "chat" else TTS_DAILY_PER_IP
+        if kind == "chat" and _demo_usage["total"] >= DEMO_DAILY_TOTAL:
+            return False
+        if bucket.get(ip, 0) >= limit:
+            return False
+        bucket[ip] = bucket.get(ip, 0) + 1
+        if kind == "chat":
+            _demo_usage["total"] += 1
+        return True
 
 
 def demo_reply(niche, messages, ip):
@@ -3220,16 +3284,8 @@ def demo_reply(niche, messages, ip):
     if not clean:
         return None, "Xabar bo'sh"
 
-    today = datetime.now(TASHKENT_TZ).strftime("%Y-%m-%d")
-    with _demo_lock:
-        if _demo_usage["day"] != today:
-            _demo_usage.update({"day": today, "total": 0, "ips": {}})
-        if _demo_usage["total"] >= DEMO_DAILY_TOTAL:
-            return None, "Bugungi demo limiti tugadi, ertaga urinib ko'ring"
-        if _demo_usage["ips"].get(ip, 0) >= DEMO_DAILY_PER_IP:
-            return None, "Sizning limitingiz tugadi, ertaga urinib ko'ring"
-        _demo_usage["total"] += 1
-        _demo_usage["ips"][ip] = _demo_usage["ips"].get(ip, 0) + 1
+    if not demo_quota(ip):
+        return None, "Demo limiti tugadi, ertaga urinib ko'ring"
 
     try:
         ai = OpenAI(api_key=OPENAI_API_KEY, base_url=BASE_URL or None)
@@ -3620,12 +3676,37 @@ def start_landing_server():
             else:
                 self._json({"reply": reply})
 
+        def _handle_tts(self):
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                payload = json.loads(self.rfile.read(min(length, 4000)) or b"{}")
+            except Exception:
+                self._json({"error": "Noto'g'ri so'rov"}, 400)
+                return
+            text = str(payload.get("text") or "").strip()[:400]
+            if not text:
+                self._json({"error": "Matn bo'sh"}, 400)
+                return
+            forwarded = self.headers.get("X-Forwarded-For") or ""
+            ip = (forwarded.split(",")[0].strip() or self.client_address[0])
+            if not demo_quota(ip, "tts"):
+                self._json({"error": "Ovoz limiti tugadi"}, 429)
+                return
+            audio = text_to_speech(text)
+            if not audio:
+                self._json({"error": "Ovoz yaratilmadi"}, 500)
+                return
+            self._send(audio, "audio/mpeg")
+
         def do_POST(self):
             from urllib.parse import urlparse
 
             path = urlparse(self.path).path
             if path == "/api/demo":
                 self._handle_demo()
+                return
+            if path == "/api/tts":
+                self._handle_tts()
                 return
             if path != "/api/answer":
                 self._send("Topilmadi", status=404)

@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ALTron AI — o'zbek ovoz yozish</title>
+<meta name="theme-color" content="#070a14">
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{background:#070a14;color:#e9eefb;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;
+    padding:22px 18px 48px;display:grid;gap:16px;max-width:620px;margin:0 auto}
+  h1{font-size:21px;letter-spacing:-.3px}
+  p.hint{font-size:13.5px;color:#93a0bb;line-height:1.5}
+  textarea,select{width:100%;background:#101728;border:1px solid #24304a;border-radius:12px;color:#e9eefb;
+    padding:13px 14px;font-size:15px;font-family:inherit;line-height:1.5}
+  textarea{min-height:150px;resize:vertical}
+  .row{display:flex;gap:10px}
+  .row>*{flex:1}
+  label{font-size:12px;color:#8b98b4;display:block;margin-bottom:6px;letter-spacing:.04em;text-transform:uppercase}
+  button{border:0;border-radius:12px;padding:14px 18px;font-size:15px;font-weight:700;cursor:pointer;font-family:inherit}
+  .primary{background:linear-gradient(135deg,#7c5cff,#5b8cff);color:#fff;width:100%}
+  .primary:disabled{opacity:.55}
+  .ghost{background:#141d33;color:#c9d4ea;border:1px solid #24304a;width:100%}
+  audio{width:100%;margin-top:4px}
+  .status{font-size:13.5px;color:#8ef0c4;min-height:18px}
+  .status.err{color:#ff9b9b}
+  .tips{background:#0d1424;border:1px solid #1d2740;border-radius:14px;padding:15px;font-size:13.5px;color:#a8b4cc;line-height:1.65}
+  .tips b{color:#dfe7f7}
+  .count{font-size:12px;color:#7f8ca7;text-align:right}
+</style>
+</head>
+<body>
+  <h1>🎙 O'zbek ovoz yozish</h1>
+  <p class="hint">Matnni yozing → ovoz faylini yuklab oling → CapCut'da videoga qo'ying. Yuzingiz ko'rinmaydi, ovozingiz ham kerak emas.</p>
+
+  <div>
+    <label>Matn</label>
+    <textarea id="text" maxlength="900" placeholder="Masalan: Do'koningizga kechqurun soat 23:00 da mijoz yozdi. Siz uxlayapsiz. Bot 2 soniyada javob berdi va buyurtmani qabul qildi."></textarea>
+    <div class="count"><span id="len">0</span> / 900</div>
+  </div>
+
+  <div class="row">
+    <div>
+      <label>Ovoz</label>
+      <select id="voice">
+        <option value="uz-UZ-MadinaNeural">Ayol (Madina)</option>
+        <option value="uz-UZ-SardorNeural">Erkak (Sardor)</option>
+      </select>
+    </div>
+    <div>
+      <label>Tezlik</label>
+      <select id="rate">
+        <option value="-10%">Sekin</option>
+        <option value="+0%" selected>Normal</option>
+        <option value="+10%">Tez</option>
+      </select>
+    </div>
+  </div>
+
+  <button class="primary" id="go">Ovoz yaratish</button>
+  <div class="status" id="status"></div>
+  <audio id="player" controls hidden></audio>
+  <button class="ghost" id="dl" hidden>⬇️ MP3 yuklab olish</button>
+
+  <div class="tips">
+    <b>Qanday ishlatiladi:</b><br>
+    1. Matnni yozing (30–60 so'z — bitta Reels uchun).<br>
+    2. «Ovoz yaratish» bosing, tinglang.<br>
+    3. MP3 ni yuklab oling → CapCut'ga qo'shing.<br>
+    4. Video ustiga katta matn qo'shing (ovozsiz ko'ruvchilar uchun).<br><br>
+    <b>Maslahat:</b> ovozni 100% qilib qo'ying, musiqa esa 15–20% — aks holda gap eshitilmaydi.
+  </div>
+
+<script>
+const text = document.getElementById("text");
+const len = document.getElementById("len");
+const status = document.getElementById("status");
+const player = document.getElementById("player");
+const dl = document.getElementById("dl");
+const go = document.getElementById("go");
+let url = null;
+
+text.addEventListener("input", () => { len.textContent = text.value.length; });
+
+function say(msg, err) {
+  status.textContent = msg;
+  status.className = "status" + (err ? " err" : "");
+}
+
+go.addEventListener("click", async () => {
+  const value = text.value.trim();
+  if (!value) { say("Matn bo'sh.", true); return; }
+  go.disabled = true;
+  say("Yaratilmoqda...");
+  try {
+    const res = await fetch("/api/tts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: value,
+        voice: document.getElementById("voice").value,
+        rate: document.getElementById("rate").value
+      })
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.error || "Xatolik");
+    }
+    const blob = await res.blob();
+    if (url) URL.revokeObjectURL(url);
+    url = URL.createObjectURL(blob);
+    player.src = url;
+    player.hidden = false;
+    player.play().catch(() => {});
+    dl.hidden = false;
+    dl.onclick = () => {
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "altron-ovoz.mp3";
+      a.click();
+    };
+    say("Tayyor. Tinglang yoki yuklab oling.");
+  } catch (e) {
+    say("Xatolik: " + e.message, true);
+  } finally {
+    go.disabled = false;
+  }
+});
+</script>
+</body>
+</html>

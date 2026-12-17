@@ -71,6 +71,8 @@ START_TS = time.time()
 # Ovozli javob (TTS). edge-tts bepul, o'zbek ovozi bilan ishlaydi.
 TTS_ENABLED = os.getenv("TTS_ENABLED", "1") != "0"
 TTS_VOICE = os.getenv("TTS_VOICE", "uz-UZ-MadinaNeural")
+TTS_VOICES = {"uz-UZ-MadinaNeural", "uz-UZ-SardorNeural"}
+TTS_RATES = {"-20%", "-10%", "+0%", "+10%", "+20%"}
 
 ADMIN_IDS = {
     int(item)
@@ -1083,10 +1085,12 @@ def clear_history(client_id, chat_id):
 # 4. MIJOZ BOTINI ISHGA TUSHIRISH
 # ==========================================
 
-def text_to_speech(text):
+def text_to_speech(text, voice=None, rate=None):
     """Matnni o'zbek ovoziga o'giradi. Xato bo'lsa None qaytaradi."""
     if not TTS_ENABLED or not text:
         return None
+    voice = voice if voice in TTS_VOICES else TTS_VOICE
+    rate = rate if rate in TTS_RATES else None
     clean = re.sub(r"[*_`#>|]+", " ", text)
     clean = re.sub(r"\s+", " ", clean).strip()[:600]
     if not clean:
@@ -1099,7 +1103,7 @@ def text_to_speech(text):
         async def _synth():
             audio = bytearray()
             async for chunk in edge_tts.Communicate(
-                clean, TTS_VOICE
+                clean, voice, rate=rate
             ).stream():
                 if chunk["type"] == "audio":
                     audio.extend(chunk["data"])
@@ -3692,14 +3696,20 @@ def start_landing_server():
                 self._send(_doc_html("taklifnoma.html", "Topilmadi"),
                            cache="public, max-age=300")
                 return
+            if path == "/ovoz":
+                self._send(_doc_html("ovoz.html", "Topilmadi"),
+                           cache="public, max-age=300")
+                return
             if path == "/video":
                 self._send(_doc_html("video.html", "Topilmadi"),
                            cache="public, max-age=300")
                 return
-            if path in ("/shablonlar", "/skriptlar", "/video-skriptlar"):
+            if path in ("/shablonlar", "/skriptlar", "/video-skriptlar",
+                        "/instagram"):
                 name = {"shablonlar": "shablonlar.md",
                         "skriptlar": "sotuv-skriptlari.md",
-                        "video-skriptlar": "video-skriptlar.md"}[path.lstrip("/")]
+                        "video-skriptlar": "video-skriptlar.md",
+                        "instagram": "instagram.md"}[path.lstrip("/")]
                 self._send(_doc_html(name, "Topilmadi"),
                            "text/plain; charset=utf-8", cache="public, max-age=300")
                 return
@@ -3785,7 +3795,7 @@ def start_landing_server():
             except Exception:
                 self._json({"error": "Noto'g'ri so'rov"}, 400)
                 return
-            text = str(payload.get("text") or "").strip()[:400]
+            text = str(payload.get("text") or "").strip()[:900]
             if not text:
                 self._json({"error": "Matn bo'sh"}, 400)
                 return
@@ -3794,7 +3804,11 @@ def start_landing_server():
             if not demo_quota(ip, "tts"):
                 self._json({"error": "Ovoz limiti tugadi"}, 429)
                 return
-            audio = text_to_speech(text)
+            audio = text_to_speech(
+                text,
+                voice=str(payload.get("voice") or ""),
+                rate=str(payload.get("rate") or ""),
+            )
             if not audio:
                 self._json({"error": "Ovoz yaratilmadi"}, 500)
                 return

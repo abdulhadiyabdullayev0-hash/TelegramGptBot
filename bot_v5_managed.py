@@ -2533,6 +2533,38 @@ def bot_delete_confirm(call):
     print("Bot o'chirildi:", client_id, name)
 
 
+@main_bot.message_handler(commands=["tozala"])
+def admin_cleanup(message):
+    """Adminning o'z botlarini tozalash. Ikki qadam: ro'yxat -> tasdiq."""
+    if not is_admin(message.from_user.id):
+        return
+    parts = (message.text or "").split(maxsplit=1)
+    confirmed = len(parts) > 1 and parts[1].strip().lower() in ("tasdiq", "ha")
+    rows = [c for c in get_clients() if c[1] in ADMIN_IDS]
+    if not rows:
+        main_bot.reply_to(message, "Botlar yo'q.")
+        return
+    if not confirmed:
+        listing = "\n".join(f"• {c[2]} (id {c[0]})" for c in rows[:40])
+        main_bot.reply_to(
+            message,
+            f"Sizning botlaringiz: {len(rows)} ta\n\n{listing}\n\n"
+            "Hammasini o'chirish uchun: /tozala tasdiq"
+        )
+        return
+    removed = 0
+    for client in rows:
+        client_id = client[0]
+        stop_customer_bot(client_id)
+        delete_client(client_id)
+        with db_connect() as db:
+            db.execute("DELETE FROM leads WHERE client_id = ?", (client_id,))
+            db.commit()
+        removed += 1
+    main_bot.reply_to(message, f"✅ {removed} ta bot o'chirildi.")
+    print("Admin tozaladi:", removed)
+
+
 @main_bot.callback_query_handler(func=lambda call: call.data == "show_tarif")
 def show_tarif(call):
     main_bot.answer_callback_query(call.id)

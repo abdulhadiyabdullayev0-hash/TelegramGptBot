@@ -1,3 +1,4 @@
+import base64
 import html
 import io
 import json
@@ -1111,11 +1112,67 @@ def text_to_speech(text):
         return None
 
 
+def audio_to_mp3(path):
+    """Gemini faqat mp3/wav qabul qiladi — boshqa formatni o'giradi.
+
+    (matn, vaqtinchalik fayl yoki None) qaytaradi.
+    """
+    ext = os.path.splitext(path)[1].lower().lstrip(".")
+    if ext in ("mp3", "wav"):
+        return path, None
+    try:
+        import subprocess
+
+        import imageio_ffmpeg
+
+        out = path + ".mp3"
+        subprocess.run(
+            [
+                imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-loglevel", "error",
+                "-i", path, "-ac", "1", "-ar", "16000", "-b:a", "48k", out,
+            ],
+            check=True, timeout=60,
+        )
+        return out, out
+    except Exception as error:
+        print("Ovozni o'girish xatosi:", error)
+        return None, None
+
+
+def transcribe_with_audio(ai, path):
+    """Gemini input_audio orqali ovozni matnga o'giradi."""
+    with open(path, "rb") as handle:
+        data = base64.b64encode(handle.read()).decode()
+    response = ai.chat.completions.create(
+        model=MODEL,
+        messages=[{
+            "role": "user",
+            "content": [
+                {
+                    "type": "text",
+                    "text": (
+                        "Bu ovozli xabarni so'zma-so'z matnga o'gir. "
+                        "Faqat matnni qaytar, izoh yozma."
+                    ),
+                },
+                {
+                    "type": "input_audio",
+                    "input_audio": {
+                        "data": data,
+                        "format": os.path.splitext(path)[1].lower().lstrip("."),
+                    },
+                },
+            ],
+        }],
+        max_tokens=600,
+    )
+    return (response.choices[0].message.content or "").strip()
+
+
 def transcribe_voice(ai, path):
     """Ovozli xabarni matnga o'giradi.
 
-    STT_* sozlangan bo'lsa — o'sha provayder (masalan Groq Whisper),
-    aks holda mijozi/asosiy klient orqali OpenAI transkripsiyasi.
+    Tartib: STT_* provayder (bo'lsa) -> Gemini input_audio -> OpenAI.
     """
     if STT_BASE_URL and STT_API_KEY:
         try:
@@ -1127,21 +1184,29 @@ def transcribe_voice(ai, path):
                 return text
         except Exception as error:
             print("STT xatosi:", error)
+    target, temporary = audio_to_mp3(path)
+    try:
+        if target:
+            text = transcribe_with_audio(ai, target)
+            if text:
+                return text
+    except Exception as error:
+        print("Ovoz->matn xatosi:", error)
+    finally:
+        if temporary and os.path.exists(temporary):
+            try:
+                os.remove(temporary)
+            except OSError:
+                pass
     with open(path, "rb") as handle:
         try:
             result = ai.audio.transcriptions.create(
                 model="gpt-4o-mini-transcribe", file=handle
             )
-            text = (getattr(result, "text", "") or "").strip()
-            if text:
-                return text
+            return (getattr(result, "text", "") or "").strip()
         except Exception as error:
-            print("Transkripsiya (mini) xatosi:", error)
-        handle.seek(0)
-        result = ai.audio.transcriptions.create(
-            model="whisper-1", file=handle
-        )
-        return (getattr(result, "text", "") or "").strip()
+            print("Transkripsiya zaxira xatosi:", error)
+            return ""
 
 
 def customer_bot_worker(data):
@@ -1474,7 +1539,12 @@ def customer_bot_worker(data):
                     f"voice_{client_id}_{chat_id}_{int(time.time())}{suffix}"
                 )
                 with open(tmp_path, "wb") as handle:
-                    customer_bot.download_file(file_info.file_path, handle)
+                    try:
+                        # pyTelegramBotAPI >= 4.x: baytlarni qaytaradi
+                        handle.write(customer_bot.download_file(file_info.file_path))
+                    except TypeError:
+                        # eski versiya: fayl obyektiga yozadi
+                        customer_bot.download_file(file_info.file_path, handle)
                 text = transcribe_voice(ai, tmp_path)
             except Exception as error:
                 print("Ovozli xabar xatosi:", client_id, error)

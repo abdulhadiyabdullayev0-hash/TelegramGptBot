@@ -339,8 +339,13 @@ BOT_TYPES = {
         "title": "🧾 Shaxsiy hisobchi",
         "ask": (
             "Bu bot shaxsiy hisobchi: kirim va chiqimni yozib boradi.\n"
-            "Qo'shimcha tavsif shart emas — «Shunday qoldirish» ni bosing."
+            "Tavsif kerak emas — bot darhol tayyor bo'ladi."
         ),
+        "description": (
+            "Shaxsiy hisobchi: kirim va chiqimlarni yozib boradi, "
+            "oylik hisobot va AI tahlil beradi."
+        ),
+        "skip_description": True,
         "welcome": (
             "Assalomu alaykum! 👋\n"
             "{name} — shaxsiy hisobchingiz.\n\n"
@@ -1381,7 +1386,7 @@ def customer_bot_worker(data):
             if info["is_trial"]:
                 text += "\n\n🧪 Sinov rejimi — Altron AI"
             customer_bot.reply_to(
-                message, text, reply_markup=welcome_keyboard()
+                message, text, reply_markup=welcome_keyboard(type_key)
             )
             meta_set(key, str(int(time.time())))
 
@@ -2991,6 +2996,11 @@ def process_message(message):
         )
     elif step == "name":
         state["bot_name"] = value[:60]
+        type_info = get_type(state.get("bot_type"))
+        if type_info.get("skip_description"):
+            state["description"] = type_info["description"]
+            send_create_link(message.chat.id, user_id, reply_message=message)
+            return
         state["step"] = "template"
         main_bot.reply_to(
             message,
@@ -3212,8 +3222,15 @@ def legacy_api_choice(call):
 # 9. BOTNI SAQLASH VA YAKUNLASH
 # ==========================================
 
-def welcome_keyboard():
+def welcome_keyboard(type_key=DEFAULT_TYPE):
     """Mijoz botining salomlashuvidagi tez tugmalar."""
+    if type_key == "hisobchi":
+        label = "📊 Hisob"
+        if accountant_module is not None:
+            label = accountant_module.handlers.MENU_BUTTON
+        markup = types.ReplyKeyboardMarkup(resize_keyboard=True)
+        markup.row(types.KeyboardButton(label))
+        return markup
     markup = types.ReplyKeyboardMarkup(resize_keyboard=True)
     markup.row(
         types.KeyboardButton("💵 Narxlar"),
@@ -3240,7 +3257,9 @@ def send_first_hello(token, client_id, user_id, bot_name, type_key):
     try:
         hello_bot = telebot.TeleBot(token)
         text = get_type(type_key)["welcome"].format(name=bot_name)
-        hello_bot.send_message(user_id, text, reply_markup=welcome_keyboard())
+        hello_bot.send_message(
+            user_id, text, reply_markup=welcome_keyboard(type_key)
+        )
         meta_set(key, str(int(time.time())))
         print("Birinchi salomlashuv yuborildi:", client_id)
     except Exception as error:

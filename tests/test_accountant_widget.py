@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
 from types import SimpleNamespace
 
@@ -124,6 +125,25 @@ class HandlerTests(unittest.TestCase):
             """telebot 4.33 kabi: widget API yo'q."""
 
         self.assertIsNone(register(OldBot(), CLIENT, self.db_path))
+
+    def test_handler_works_from_other_thread(self):
+        """Telegram handler'ni alohida thread'da chaqiradi — sqlite ulanish ham."""
+        errors = []
+
+        def run():
+            try:
+                self.text_handler()(make_message("50 000 taksi"))
+            except Exception as error:  # noqa: BLE001
+                errors.append(error)
+
+        worker = threading.Thread(target=run)
+        worker.start()
+        worker.join(15)
+        self.assertEqual(errors, [])
+        rows = self.acc.conn.execute(
+            "SELECT amount FROM acc_transactions"
+        ).fetchall()
+        self.assertEqual([row[0] for row in rows], [50000])
 
     def test_register_sets_command_menu(self):
         names = [command.command for command in self.bot.commands]

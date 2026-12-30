@@ -72,13 +72,28 @@ class Accountant:
     def __init__(self, bot, client_id, db_path, ai_call=None):
         self.bot = bot
         self.client_id = int(client_id)
-        self.conn = database.connect(db_path)
+        self.db_path = db_path
+        self._local = threading.local()
         database.init_schema(self.conn)
         self.ai_call = ai_call
         self.lock = threading.Lock()
         self.pending = {}
         self.dashboard_msg = {}
         self.hits = {}
+
+    @property
+    def conn(self):
+        """Thread'ga xos ulanish.
+
+        Telegram handlerni alohida thread'da chaqiradi, sqlite3 esa ulanishni
+        yaratgan thread'dan boshqasida ishlatishga ruxsat bermaydi.
+        """
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = database.connect(self.db_path)
+            database.init_schema(conn)
+            self._local.conn = conn
+        return conn
 
     # ---------------------------------------------------------------- helpers
     def _rate_ok(self, user_id):

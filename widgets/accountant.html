@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<title>Shaxsiy hisobchi</title>
+<style>
+:root{
+  --bg:#0d0b14;--line:#2a2440;--txt:#f4f0ff;--muted:#9c93bd;
+  --gold:#ffc857;--in:#3ddc97;--out:#ff6b6b;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:var(--bg);color:var(--txt);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+body{padding:10px 10px calc(10px + env(safe-area-inset-bottom))}
+.card{
+  background:linear-gradient(160deg,#1b1630 0%,#131020 55%,#0f0c19 100%);
+  border:1px solid var(--line);border-radius:16px;padding:13px;
+  box-shadow:0 10px 26px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.05)
+}
+.head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.brand{display:flex;align-items:center;gap:7px;min-width:0}
+.mark{
+  width:22px;height:22px;flex:none;border-radius:6px;display:flex;
+  align-items:center;justify-content:center;font-size:11px;font-weight:700;
+  color:#241a05;background:linear-gradient(150deg,#ffd980,#f0a92c)
+}
+.name{font-size:10px;font-weight:700;letter-spacing:.6px;text-transform:uppercase}
+.sub{display:block;font-size:9px;color:var(--muted);letter-spacing:.4px;margin-top:1px}
+.badge{
+  display:none;font-size:8px;font-weight:700;letter-spacing:.5px;padding:3px 6px;
+  border-radius:5px;background:rgba(255,200,87,.14);color:var(--gold);
+  border:1px solid rgba(255,200,87,.35)
+}
+.bal{padding:9px 0 11px;border-bottom:1px solid var(--line);margin-bottom:10px}
+.lbl{font-size:9px;color:var(--muted);letter-spacing:.7px;text-transform:uppercase}
+.num{
+  font-size:27px;font-weight:800;letter-spacing:-.5px;line-height:1.15;
+  font-variant-numeric:tabular-nums;margin-top:3px
+}
+.num small{font-size:12px;font-weight:600;color:var(--muted);margin-left:4px}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-bottom:11px}
+.stat{background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:10px;padding:7px 8px}
+.stat span{font-size:9px;color:var(--muted);letter-spacing:.5px;text-transform:uppercase}
+.stat b{display:block;font-size:13px;font-weight:700;margin-top:2px;font-variant-numeric:tabular-nums}
+.in{color:var(--in)}.out{color:var(--out)}
+.acts{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+button{
+  font-family:inherit;font-size:11px;font-weight:600;padding:9px 6px;border-radius:9px;
+  border:1px solid var(--line);background:#1a1529;color:var(--txt);
+  transition:transform .12s ease,background .12s ease;touch-action:none
+}
+button:active{transform:scale(.97);background:#241c3a}
+button.gold{
+  background:linear-gradient(150deg,#ffd980,#f0a92c);color:#241a05;border-color:#f0a92c
+}
+.list{margin-top:11px;border-top:1px solid var(--line);padding-top:9px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0;font-size:11px}
+.cat{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.amt{font-variant-numeric:tabular-nums;font-weight:700;white-space:nowrap}
+.empty{font-size:10px;color:var(--muted);text-align:center;padding:6px 0}
+.panel{
+  display:none;margin-top:9px;padding:8px;border-radius:9px;font-size:10.5px;
+  line-height:1.5;background:rgba(255,255,255,.04);border:1px solid var(--line);
+  color:var(--txt);white-space:pre-wrap
+}
+.foot{margin-top:8px;font-size:8.5px;color:var(--muted);text-align:center;letter-spacing:.4px}
+@media (max-width:340px){.num{font-size:23px}.acts{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="head">
+    <div class="brand">
+      <span class="mark">A</span>
+      <div>
+        <span class="name">Shaxsiy hisobchi</span>
+        <span class="sub">ALTRON AI · <span id="m">—</span></span>
+      </div>
+    </div>
+    <span class="badge" id="badge">NAMUNA</span>
+  </div>
+
+  <div class="bal">
+    <span class="lbl">Umumiy balans</span>
+    <div class="num" id="bal">0 <small>so'm</small></div>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><span>Kirim</span><b class="in" id="inc">+0</b></div>
+    <div class="stat"><span>Chiqim</span><b class="out" id="exp">−0</b></div>
+  </div>
+
+  <div class="acts">
+    <button class="gold" onclick="tap('a:i')">+ Kirim</button>
+    <button onclick="tap('a:e')">− Chiqim</button>
+    <button onclick="tap('h:0')">Tarix</button>
+    <button onclick="tap('rep')">Hisobot</button>
+    <button onclick="tap('ai')" style="grid-column:1/-1">✦ AI tahlil</button>
+    <button onclick="tap('r')" style="grid-column:1/-1">⟳ Yangilash</button>
+  </div>
+
+  <div class="list" id="list"></div>
+  <div class="panel" id="panel"></div>
+  <div class="foot">ALTRON AI · shaxsiy hisobchi</div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var W = window.TelegramWidget || null;
+  var DEMO = {
+    m: "2026-12", bal: 1234500, inc: 3000000, exp: 1765500,
+    tx: [["i",500000,"loyiha"],["e",45000,"oziq-ovqat"],["e",120000,"kommunal"]]
+  };
+
+  function $(id){ return document.getElementById(id); }
+  function fmt(n){
+    var v = Math.round(Number(n) || 0);
+    return String(v).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+  }
+  function readState(){
+    var raw = W && W.chatData;
+    if(!raw){ return null; }
+    try { return JSON.parse(raw); } catch(e){ return null; }
+  }
+  function show(text){
+    var p = $("panel");
+    p.textContent = text;
+    p.style.display = "block";
+  }
+  function render(){
+    var s = readState();
+    var demo = !s;
+    var d = s || DEMO;
+    $("m").textContent = d.m || "—";
+    $("bal").innerHTML = fmt(d.bal) + ' <small>so\'m</small>';
+    $("inc").textContent = "+" + fmt(d.inc);
+    $("exp").textContent = "\u2212" + fmt(d.exp);
+    $("badge").style.display = demo ? "inline-block" : "none";
+    var list = $("list");
+    list.innerHTML = "";
+    var tx = d.tx || [];
+    if(!tx.length){
+      var e = document.createElement("div");
+      e.className = "empty";
+      e.textContent = "Hozircha yozuv yo'q";
+      list.appendChild(e);
+      return;
+    }
+    for(var i=0;i<tx.length;i++){
+      var t = tx[i], inc = t[0] === "i";
+      var row = document.createElement("div");
+      row.className = "row";
+      var cat = document.createElement("span");
+      cat.className = "cat";
+      cat.textContent = (inc ? "\u25B2 " : "\u25BC ") + (t[2] || "");
+      var amt = document.createElement("b");
+      amt.className = "amt " + (inc ? "in" : "out");
+      amt.textContent = (inc ? "+" : "\u2212") + fmt(t[1]);
+      row.appendChild(cat);
+      row.appendChild(amt);
+      list.appendChild(row);
+    }
+  }
+  function showHistory(res){
+    try {
+      var d = JSON.parse(res);
+      var lines = [];
+      for(var i=0;i<d.p.length;i++){
+        var t = d.p[i];
+        lines.push((t[0]==="i" ? "+" : "\u2212") + fmt(t[1]) + "  " + (t[2]||"") + "  " + (t[3]||""));
+      }
+      if(!lines.length){ lines.push("Yozuv topilmadi"); }
+      if(d.more){ lines.push(""); lines.push("Keyingi sahifa: «Tarix» ni yana bosing."); }
+      show(lines.join("\n"));
+    } catch(e){ show(res); }
+  }
+  function showReport(res){
+    try {
+      var d = JSON.parse(res);
+      var lines = [d.m + " hisoboti", ""];
+      for(var i=0;i<d.c.length;i++){
+        lines.push(d.c[i][0] + ": " + fmt(d.c[i][1]) + " so'm");
+      }
+      if(!d.c.length){ lines.push("Bu oyda xarajat yo'q"); }
+      show(lines.join("\n"));
+    } catch(e){ show(res); }
+  }
+  function tap(data){
+    if(!W || typeof W.request !== "function"){
+      show("Bu interaktiv blokni Telegram'da oching.");
+      return;
+    }
+    W.request(data).then(function(answer){
+      var res = answer && answer.result;
+      if(!res){ return; }
+      if(data.charAt(0) === "h"){ showHistory(res); return; }
+      if(data === "rep"){ showReport(res); return; }
+      if(data.charAt(0) === "a"){ show("Summani chatda yozing — darhol yozib qo'yaman."); return; }
+      show(res);
+    }, function(err){
+      show("Xato: " + ((err && err.code) || "NOMA'LUM"));
+    });
+  }
+  window.tap = tap;
+
+  if(W){
+    try {
+      if(W.ready){ W.ready(); }
+      if(W.onEvent){ W.onEvent("chatDataChanged", render); }
+      if(W.setResizeAnchor){ W.setResizeAnchor("top"); }
+    } catch(e){}
+  }
+  render();
+})();
+</script>
+</body>
+</html>

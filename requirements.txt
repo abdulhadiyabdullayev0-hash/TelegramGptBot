@@ -1,4 +1,4 @@
-pyTelegramBotAPI
+pyTelegramBotAPI==4.38.1
 openai
 cryptography
 psycopg2-binary

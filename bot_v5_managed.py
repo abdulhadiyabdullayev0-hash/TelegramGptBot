@@ -24,6 +24,17 @@ from cryptography.fernet import Fernet
 
 from templates import TEMPLATES
 
+try:
+    from modules import accountant as accountant_module
+except Exception as _accountant_error:  # modul bo'lmasa bot ishlashda davom etadi
+    accountant_module = None
+    print(
+        "Hisobchi moduli yuklanmadi:",
+        type(_accountant_error).__name__,
+        str(_accountant_error)[:160],
+        flush=True,
+    )
+
 
 # ==========================================
 # 1. SOZLAMALAR
@@ -42,6 +53,9 @@ STT_BASE_URL = os.getenv("STT_BASE_URL", "").strip()
 STT_API_KEY = os.getenv("STT_API_KEY", "").strip()
 STT_MODEL = os.getenv("STT_MODEL", "whisper-1").strip()
 DB_NAME = os.getenv("DB_PATH", "altron.db")
+ACCOUNTANT_DB = os.getenv("ACCOUNTANT_DB_PATH", "") or os.path.join(
+    os.path.dirname(DB_NAME) or ".", "accountant.db"
+)
 
 _db_dir = os.path.dirname(DB_NAME)
 if _db_dir:
@@ -320,6 +334,25 @@ BOT_TYPES = {
         ),
         "notify": True,
         "tokens": 700,
+    },
+    "hisobchi": {
+        "title": "🧾 Shaxsiy hisobchi",
+        "ask": (
+            "Bu bot shaxsiy hisobchi: kirim va chiqimni yozib boradi.\n"
+            "Qo'shimcha tavsif shart emas — «Shunday qoldirish» ni bosing."
+        ),
+        "welcome": (
+            "Assalomu alaykum! 👋\n"
+            "{name} — shaxsiy hisobchingiz.\n\n"
+            "Summani yozing: «50 000 taksi» yoki «+3 000 000 oylik».\n"
+            "Hisobot va jadval: /hisob"
+        ),
+        "prompt": (
+            "Siz {name} — shaxsiy hisobchi botisiz. Foydalanuvchi kirim va "
+            "chiqimlarini yozib boradi.\nBiznes ma'lumoti: {description}\n"
+        ),
+        "notify": False,
+        "tokens": 400,
     },
 }
 
@@ -1514,6 +1547,22 @@ def customer_bot_worker(data):
                     message,
                     "Texnik xatolik yuz berdi. Keyinroq urinib ko'ring."
                 )
+
+        if type_key == "hisobchi" and accountant_module is not None:
+            def accountant_ai(prompt):
+                reply = ai.chat.completions.create(
+                    model=MODEL,
+                    messages=[{"role": "user", "content": prompt}],
+                    max_tokens=400,
+                )
+                return reply.choices[0].message.content
+
+            accountant_module.register(
+                customer_bot,
+                client_id=client_id,
+                db_path=ACCOUNTANT_DB,
+                ai_call=accountant_ai,
+            )
 
         @customer_bot.message_handler(content_types=["text"])
         def answer(message):
@@ -3687,6 +3736,12 @@ def start_landing_server():
                 return
             if path == "/app":
                 self._send(_panel_html())
+                return
+            if path == "/hisobchi":
+                if accountant_module is None:
+                    self._send("<h1>Hisobchi moduli yuklanmagan</h1>", status=503)
+                    return
+                self._send(accountant_module.widget.load_html())
                 return
             if path == "/demo":
                 self._send(_doc_html("demo.html", "Demo topilmadi"),

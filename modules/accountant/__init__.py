@@ -19,6 +19,8 @@ from .transactions import (
     parse_amount,
 )
 from .reports import by_category, compact_state, format_uzs, monthly_totals, summary
+from . import handlers, widget
+from .handlers import parse_entry, register
 
 __all__ = [
     "connect",
@@ -42,4 +44,8 @@ __all__ = [
     "format_uzs",
     "monthly_totals",
     "summary",
+    "handlers",
+    "widget",
+    "parse_entry",
+    "register",
 ]

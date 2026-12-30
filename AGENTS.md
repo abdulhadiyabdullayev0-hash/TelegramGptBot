@@ -10,6 +10,9 @@ Sayt: `altronai.uz` · Bot: `@Altron_Abdulhadiy_bot` · Aloqa: `+998 50 666 94 0
 - `docs/taklifnoma.html` — bir varaqli taklifnoma, `docs/video.html` — Instagram uchun animatsiya
 - `docs/shablonlar.md`, `docs/sotuv-skriptlari.md`, `docs/video-skriptlar.md` — sotuv materiallari
 - `templates.py` — bot turlari uchun tayyor matnlar
+- `modules/accountant/` — «Shaxsiy hisobchi» moduli (DB, hisobot, widget)
+- `widgets/accountant.html` — hisobchi HTML widget (≤32 KB, ≤4 KB zlib)
+- `tests/` — hisobchi testlari: `python -m unittest discover -s tests`
 
 ## Ishga tushirish va test
 
@@ -41,7 +44,7 @@ curl -s https://altronai.uz/health   # {"ok": true, "bots": N, "model": ...}
 
 ## Marshrutlar
 
-`/` `/app` `/health` `/robots.txt` `/sitemap.xml` `/logo.jpg` `/demo` `/taklifnoma`
+`/` `/app` `/hisobchi` `/health` `/robots.txt` `/sitemap.xml` `/logo.jpg` `/demo` `/taklifnoma`
 `/shablonlar` `/skriptlar` `/video` `/video-skriptlar` `/api/questions`
 `POST /api/demo` (JSON `{niche, message}`) · `POST /api/tts` (JSON `{text}` → `audio/mpeg`)
 
@@ -53,6 +56,7 @@ curl -s https://altronai.uz/health   # {"ok": true, "bots": N, "model": ...}
 - **Model nomi**: `gemini-2.5-flash` yangi kalitlar uchun yopilgan → `gemini-3.5-flash-lite`.
 - **TTS**: `edge-tts`, o'zbek ovozlari `uz-UZ-MadinaNeural` (ayol), `uz-UZ-SardorNeural` (erkak). Bepul, kalitsiz.
 - **Landing HTML** `_doc_html(name, fallback)` orqali beriladi; yangi sahifa qo'shsang `docs/` ga fayl qo'y va route qo'sh.
+- **Widget (hisobchi)**: `sendWidget` faqat telebot ≥4.38 da bor. Limitlar: HTML 32768 bayt, zlib(9) 4096 bayt, `chat_data` 1024 bayt, `request(data)` 64 bayt, `answerWidgetQuery` 15 soniya ichida. Widgetda `input`/`fetch` yo'q — summa chat orqali yoziladi. Production'da widget faqat bot bilan shaxsiy chatda ko'rinadi.
 
 ## Admin buyruqlar
 

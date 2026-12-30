@@ -76,6 +76,7 @@ class Accountant:
         self._local = threading.local()
         database.init_schema(self.conn)
         self.ai_call = ai_call
+        self.widget_ok = True
         self.lock = threading.Lock()
         self.pending = {}
         self.dashboard_msg = {}
@@ -122,16 +123,51 @@ class Accountant:
                 return row["name"]
         return "boshqa"
 
-    def _summary_text(self, user_id):
-        info = reports.summary(self.conn, self.client_id, user_id)
-        return (
-            f"💰 Balans: {_fmt(info['balance'])} so'm\n"
-            f"▲ Kirim: {_fmt(info['income'])}\n"
-            f"▼ Chiqim: {_fmt(info['expense'])}\n"
-            f"Yozuvlar: {info['count']} ta ({info['month']})"
+    def _widget_failed(self, action, error):
+        """400 — bot widget yubora olmaydi (masalan, guruh yoki ruxsat yo'q)."""
+        if getattr(error, "error_code", None) == 400:
+            self.widget_ok = False
+        print(
+            f"Hisobchi widget {action}:",
+            self.client_id, type(error).__name__, str(error)[:160],
         )
 
+    def _report_text(self, user_id):
+        info = reports.summary(self.conn, self.client_id, user_id)
+        month = str(info["month"])
+        label = f"{month[5:7]}.{month[0:4]}" if len(month) >= 7 else month
+        lines = [
+            f"📊 Hisob — {label}",
+            "",
+            f"💰 Balans: {_fmt(info['balance'])} so'm",
+            f"▲ Kirim: {_fmt(info['income'])}",
+            f"▼ Chiqim: {_fmt(info['expense'])}",
+            f"Yozuvlar: {info['count']} ta",
+        ]
+        categories = reports.by_category(self.conn, self.client_id, user_id, limit=3)
+        if categories:
+            lines.append("")
+            lines.append("Chiqim kategoriyalari:")
+            for row in categories:
+                lines.append(f"• {row['name']} — {_fmt(row['total'])}")
+        rows = transactions.list_transactions(self.conn, self.client_id, user_id, limit=5)
+        if rows:
+            lines.append("")
+            lines.append("Oxirgi yozuvlar:")
+            for row in rows:
+                sign = "+" if row["kind"] == "income" else "−"
+                when = str(row.get("occurred_at") or "")
+                day = f"{when[8:10]}.{when[5:7]} " if len(when) >= 10 else ""
+                note = row.get("note") or row.get("category") or ""
+                lines.append(f"• {day}{sign}{_fmt(row['amount'])} {note}"[:60])
+        else:
+            lines.append("")
+            lines.append("Hozircha yozuv yo'q. «50 000 taksi» deb yozib ko'ring.")
+        return "\n".join(lines)[:3900]
+
     def _refresh(self, chat_id, user_id, state=None):
+        if not self.widget_ok:
+            return
         message_id = self.dashboard_msg.get(chat_id)
         if not message_id:
             return
@@ -142,7 +178,7 @@ class Accountant:
             text = str(error).lower()
             if "not modified" in text:
                 return
-            print("Hisobchi widget yangilanmadi:", self.client_id, type(error).__name__, text[:120])
+            self._widget_failed("yangilanmadi", error)
             self.dashboard_msg.pop(chat_id, None)
 
     def _answer(self, query_id, text):
@@ -158,13 +194,16 @@ class Accountant:
     def dashboard(self, message):
         user_id = message.from_user.id
         chat_id = message.chat.id
-        state = self._state(user_id)
-        try:
-            sent = widget.send_dashboard(self.bot, chat_id, state)
-            self.dashboard_msg[chat_id] = sent.message_id
-        except Exception as error:
-            print("Hisobchi widget yuborilmadi:", self.client_id, type(error).__name__, error)
-            self.bot.reply_to(message, self._summary_text(user_id))
+        if self.widget_ok:
+            try:
+                sent = widget.send_dashboard(
+                    self.bot, chat_id, self._state(user_id)
+                )
+                self.dashboard_msg[chat_id] = sent.message_id
+                return
+            except Exception as error:
+                self._widget_failed("yuborilmadi", error)
+        self.bot.reply_to(message, self._report_text(user_id))
 
     # ------------------------------------------------------------ transactions
     def _add(self, user_id, kind, amount, note, request_key=None):

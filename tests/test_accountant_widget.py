@@ -15,6 +15,10 @@ from modules.accountant import register
 from modules.accountant.handlers import MENU_BUTTON, widget  # noqa: E402
 from modules.accountant.reports import STATE_LIMIT  # noqa: E402
 
+class WidgetRejected(Exception):
+    error_code = 400
+
+
 CLIENT = 42
 USER = 1001
 
@@ -27,6 +31,7 @@ class FakeBot:
         self.message_handlers = []
         self.widget_handlers = []
         self.commands = None
+        self.fail_widget = None
 
     def set_my_commands(self, commands):
         self.commands = commands
@@ -46,6 +51,8 @@ class FakeBot:
         return decorator
 
     def send_widget(self, chat_id, html, **kwargs):
+        if self.fail_widget is not None:
+            raise self.fail_widget
         self.sent.append(("widget", chat_id, html, kwargs))
         return SimpleNamespace(message_id=99)
 
@@ -144,6 +151,26 @@ class HandlerTests(unittest.TestCase):
             "SELECT amount FROM acc_transactions"
         ).fetchall()
         self.assertEqual([row[0] for row in rows], [50000])
+
+    def test_widget_rejected_falls_back_to_text(self):
+        self.bot.fail_widget = WidgetRejected(
+            "Bad Request: INPUT_MEDIA_WIDGET_NOT_ALLOWED"
+        )
+        self.acc.dashboard(make_message("/hisob"))
+        self.assertEqual([item[0] for item in self.bot.sent], ["reply"])
+        self.assertIn("Balans", self.bot.sent[0][2])
+        self.assertFalse(self.acc.widget_ok)
+
+        # Keyingi safar widget API umuman chaqirilmaydi.
+        self.bot.sent.clear()
+        self.acc.dashboard(make_message("/hisob"))
+        self.assertEqual([item[0] for item in self.bot.sent], ["reply"])
+
+    def test_report_text_lists_recent_entries(self):
+        self.acc.on_text(make_message("50 000 taksi"))
+        text = self.acc._report_text(USER)
+        self.assertIn("Chiqim", text)
+        self.assertIn("taksi", text)
 
     def test_register_sets_command_menu(self):
         names = [command.command for command in self.bot.commands]

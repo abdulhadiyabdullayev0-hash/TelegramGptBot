@@ -19,6 +19,12 @@ RATE_WINDOW = 60
 RATE_MAX = 20
 HISTORY_PAGE = 8
 MAX_ANSWER = 1024
+MENU_BUTTON = "📊 Hisob"
+COMMANDS = (
+    ("hisob", "Hisob va balans"),
+    ("balans", "Balansni ko'rish"),
+    ("ochir", "Oxirgi yozuvni o'chirish"),
+)
 
 QUERY_RE = re.compile(r"^(r|rep|ai|a:[ie]|h:\d{1,4}|d:\d{1,12})$")
 NUMBER_RE = re.compile(r"(\d[\d\s.,]*)")
@@ -178,7 +184,7 @@ class Accountant:
             pending = None
         default_kind = pending[0] if pending else "expense"
 
-        if text.lower() in ("hisob", "hisobot", "balans"):
+        if text == MENU_BUTTON or text.lower() in ("hisob", "hisobot", "balans"):
             self.dashboard(message)
             return
 
@@ -367,6 +373,19 @@ def register(bot, client_id, db_path, ai_call=None):
         return None
 
     accountant = Accountant(bot, client_id, db_path, ai_call=ai_call)
+
+    try:
+        from telebot import types as tg_types
+
+        bot.set_my_commands(
+            [tg_types.BotCommand(name, desc) for name, desc in COMMANDS]
+        )
+    except Exception as error:
+        print(
+            "Hisobchi: buyruqlar menyusi o'rnatilmadi:",
+            type(error).__name__,
+            str(error)[:120],
+        )
 
     @bot.message_handler(commands=["hisob", "balans"])
     def _dashboard_handler(message):

@@ -10,7 +10,8 @@ from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from modules.accountant import register, widget  # noqa: E402
+from modules.accountant import register
+from modules.accountant.handlers import MENU_BUTTON, widget  # noqa: E402
 from modules.accountant.reports import STATE_LIMIT  # noqa: E402
 
 CLIENT = 42
@@ -24,6 +25,10 @@ class FakeBot:
         self.edited = []
         self.message_handlers = []
         self.widget_handlers = []
+        self.commands = None
+
+    def set_my_commands(self, commands):
+        self.commands = commands
 
     def message_handler(self, **kwargs):
         def decorator(function):
@@ -119,6 +124,18 @@ class HandlerTests(unittest.TestCase):
             """telebot 4.33 kabi: widget API yo'q."""
 
         self.assertIsNone(register(OldBot(), CLIENT, self.db_path))
+
+    def test_register_sets_command_menu(self):
+        names = [command.command for command in self.bot.commands]
+        self.assertEqual(names, ["hisob", "balans", "ochir"])
+
+    def test_menu_button_opens_dashboard(self):
+        self.text_handler()(make_message(MENU_BUTTON))
+        self.assertEqual(self.bot.sent[0][0], "widget")
+        count = self.acc.conn.execute(
+            "SELECT COUNT(*) FROM acc_transactions"
+        ).fetchone()[0]
+        self.assertEqual(count, 0)
 
     def test_dashboard_sends_widget(self):
         self.acc.dashboard(make_message("/hisob"))

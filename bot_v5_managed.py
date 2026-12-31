@@ -1627,6 +1627,28 @@ def customer_bot_worker(data):
             print("Ovoz:", bot_name, chat_id, text[:80])
             handle_question(message, text, as_voice=True)
 
+        try:
+            customer_bot.get_me()
+        except Exception as error:
+            text = str(error).lower()
+            if "unauthorized" in text or "401" in text:
+                print(
+                    "Mijoz boti o'chirildi (token yaroqsiz):",
+                    client_id, bot_name,
+                )
+                set_client_active(client_id, 0)
+                try:
+                    main_bot.send_message(
+                        owner_id,
+                        f"⚠️ «{bot_name}» boti to'xtatildi: token yaroqsiz "
+                        "(bot o'chirilgan yoki token yangilangan).\n\n"
+                        "Qayta ulash uchun: /mybots",
+                    )
+                except Exception:
+                    pass
+                return
+            print("Mijoz boti tekshiruvi xatosi:", client_id, error)
+
         print("Mijoz boti ishga tushdi:", bot_name, f"({type_key})")
         customer_bot.infinity_polling(
             skip_pending=False, timeout=30, long_polling_timeout=30
@@ -4034,17 +4056,17 @@ def trial_reminder_loop():
                     "WHERE plan = 'trial'"
                 ).fetchall()
             now = utcnow()
-            for owner_id, trial_ends in rows:
+            def _trial_reminder(owner_id, trial_ends):
                 if owner_id in ADMIN_IDS:
-                    continue
+                    return
                 until = parse_iso(trial_ends)
                 if until is None:
-                    continue
+                    return
                 seconds_left = (until - now).total_seconds()
                 if seconds_left <= 0:
                     key = f"trialover:{owner_id}"
                     if meta_get(key):
-                        continue
+                        return
                     text = (
                         "⌛ **Sinov muddati tugadi**\n\n"
                         "Botlaringiz hozir mijozlarga javob bermayapti. "
@@ -4061,12 +4083,12 @@ def trial_reminder_loop():
                         reply_markup=keyboard
                     )
                     meta_set(key, "1")
-                    continue
+                    return
                 if seconds_left > 48 * 3600:
-                    continue
+                    return
                 key = f"trialwarn:{owner_id}"
                 if meta_get(key):
-                    continue
+                    return
                 days_left = int(seconds_left // 86400)
                 if seconds_left % 86400:
                     days_left += 1
@@ -4088,6 +4110,14 @@ def trial_reminder_loop():
                     reply_markup=keyboard
                 )
                 meta_set(key, "1")
+
+            for owner_id, trial_ends in rows:
+                if owner_id in ADMIN_IDS:
+                    continue
+                try:
+                    _trial_reminder(owner_id, trial_ends)
+                except Exception as error:
+                    print("Sinov eslatmasi xatosi:", owner_id, error)
         except Exception as error:
             print("Sinov eslatmasi sikli xatosi:", error)
         time.sleep(600)

@@ -1864,19 +1864,26 @@ def template_keyboard():
     return keyboard
 
 
+TYPE_HINTS = {
+    "faq": "mijoz savollariga javob beradi",
+    "custom": "o'z matningiz asosida ishlaydi",
+    "hisobchi": "kirim/chiqim daftari va hisobot",
+}
+
+
 def begin_creation(chat_id, user_id):
     allowed, reason = can_create_bot(user_id)
     if not allowed:
         main_bot.send_message(chat_id, reason)
         return
     user_states[user_id] = {"step": "type", "owner_id": user_id}
+    lines = ["🚀 **1/4 · Biznesingiz turi**", ""]
+    for key, item in BOT_TYPES.items():
+        hint = TYPE_HINTS.get(key)
+        lines.append(item["title"] + (f" — {hint}" if hint else ""))
+    lines += ["", "Pastdagi tugmani tanlang. Bekor qilish: /cancel"]
     main_bot.send_message(
-        chat_id,
-        "🚀 **1/4 · Biznesingiz turi**\n\n"
-        "Qaysi turdagi bot kerak? Tanlovingizga qarab tayyor matn va "
-        "sozlamalar beraman — keyin faqat o'zingiznikini yozasiz.\n\n"
-        "Bekor qilish: /cancel",
-        reply_markup=type_keyboard()
+        chat_id, "\n".join(lines), reply_markup=type_keyboard()
     )
 
 
@@ -1985,13 +1992,34 @@ def show_bot_card(chat_id, user_id, client_id, message_id=None):
 
 @main_bot.message_handler(commands=["start"])
 def start(message):
-    user_states.pop(message.from_user.id, None)
+    owner_id = message.from_user.id
+    user_states.pop(owner_id, None)
+    clients = get_user_clients(owner_id)
+    if clients:
+        info = plan_info(owner_id)
+        active = sum(1 for client in clients if client[3])
+        text = (
+            "✨ **ALTron AI**\n\n"
+            f"🤖 Botlaringiz: {len(clients)} ta ({active} ta faol)\n"
+            f"🛒 Buyurtmalar: {count_leads(owner_id)} ta\n"
+            f"❓ Javobsiz savollar: {count_open_questions(owner_id)} ta\n"
+            f"💳 Tarif: {info['title']}"
+        )
+        if info["is_trial"] and info["until"]:
+            text += f" · {info['until'].strftime('%d.%m')} gacha"
+        if not info["active"]:
+            text += "\n\n⚠️ Tarif muddati tugagan — yangilash: /tarif"
+        text += "\n\nNima qilamiz?"
+        main_bot.send_message(
+            message.chat.id, text, reply_markup=main_keyboard()
+        )
+        return
     main_bot.send_message(
         message.chat.id,
         "✨ **ALTron AI** — biznesingiz uchun aqlli yordamchi.\n\n"
-        "Telegramda o'z AI botingizni 5 daqiqada yaratasiz. U mijozlarga "
-        "kechayu kunduz javob beradi, buyurtmalarni qabul qiladi va har "
-        "bir muhim so'rovni sizga yetkazadi.\n\n"
+        "Telegramda o'z botingizni 5 daqiqada yaratasiz:\n"
+        "• 💬 **AI yordamchi** — mijozlar savollariga kechayu kunduz javob beradi\n"
+        "• 🧾 **Shaxsiy hisobchi** — kirim/chiqim daftari va hisobot\n\n"
         "Bir marta sozlaysiz — u tinimsiz ishlaydi.\n\n"
         "🎁 Birinchi **7 kun bepul**. Karta so'ramaydi.",
         reply_markup=main_keyboard()

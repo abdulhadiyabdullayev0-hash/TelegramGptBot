@@ -6,10 +6,14 @@ tahlil qilinadi, shuning uchun CI uchun yengil.
 
 import os
 import re
+import sys
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SOURCE_PATH = os.path.join(ROOT, "bot_v5_managed.py")
+
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
 
 CALLBACK_LITERAL = re.compile(r'callback_data="([^"{}]+)"')
 CALLBACK_PREFIX = re.compile(r'callback_data=f"([^"{}]*?)\{')
@@ -63,6 +67,25 @@ class CallbackRouteTest(unittest.TestCase):
     def test_main_menu_callback_is_handled(self):
         self.assertIn("menu:main", self.constants.values())
         self.assertIn(self.constants["MENU_CALLBACK"], self.handled_exact)
+
+
+class TemplateStructureTest(unittest.TestCase):
+    """Shablonlar strukturaviy: qavsli bo'sh matn qaytmasligi kerak."""
+
+    def test_each_template_is_structured(self):
+        from templates import TEMPLATES
+
+        self.assertTrue(TEMPLATES)
+        for key, item in TEMPLATES.items():
+            with self.subTest(template=key):
+                self.assertIn("title", item)
+                self.assertIn("about", item)
+                self.assertIn("services_question", item)
+                self.assertNotIn(
+                    "text", item, "eski qavsli matn qaytib kelmasin"
+                )
+                self.assertNotIn("[", item["about"])
+                self.assertNotIn("[", item["services_question"])
 
 
 class CallbackDataLengthTest(unittest.TestCase):

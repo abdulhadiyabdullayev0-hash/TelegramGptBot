@@ -1,106 +1,57 @@
 # -*- coding: utf-8 -*-
-"""Tayyor biznes shablonlari.
+"""Biznes shablonlari.
 
-Mijoz 3-qadamda kategoriyani tanlaydi, matn avtomatik to'ldiriladi.
-Kvadrat qavs ichidagi joylarni mijoz o'zi almashtiradi yoki
-«Shunday qoldirish» bosadi — bot ularni to'qib chiqarmaydi.
+Mijoz kategoriyani tanlaydi, bot 4 ta qisqa savol beradi va bilim bazasini
+o'zi tuzadi — uzun matn yozish yoki qavsli bo'sh joylarni to'ldirish shart emas.
 """
 
 TEMPLATES = {
     "restoran": {
         "title": "🍽 Restoran / kafe",
-        "text": (
-            "Nomi: [biznes nomi]\n"
-            "Manzil: [shahar, tuman, ko'cha, uy]\n"
-            "Ish vaqti: [kunlar va soatlar]\n"
-            "Menyu va narxlar: [asosiy taomlar, ichimliklar, o'rtacha chek]\n"
-            "Yetkazib berish: [bor-yo'qligi, hudud, muddat, narxi]\n"
-            "Stol bron qilish: [telefon yoki shartlar]\n"
-            "To'lov: [naqd, karta, Click/Payme]\n\n"
-            "Tez-tez so'raladigan savollar:\n"
-            "— Stolni bron qilsa bo'ladimi? [javob]\n"
-            "— Yetkazib berish qancha turadi? [javob]\n"
-            "— Tug'ilgan kun uchun alohida joy bormi? [javob]"
+        "about": "restoran yoki kafe: menyu, stol bron qilish, yetkazib berish.",
+        "services_question": (
+            "🧾 **Taomlar va narxlar**\n\n"
+            "Asosiy pozitsiyalarni yozing: «osh — 45 000, lag'mon — 40 000»."
         ),
     },
     "salon": {
         "title": "💅 Go'zallik saloni",
-        "text": (
-            "Nomi: [biznes nomi]\n"
-            "Manzil: [shahar, tuman, ko'cha, uy]\n"
-            "Ish vaqti: [kunlar va soatlar]\n"
-            "Xizmatlar va narxlar: [soch, tirnoq, yuz, massaj va h.k.]\n"
-            "Yozilish: [telefon yoki @username]\n"
-            "To'lov: [naqd, karta, oylik]\n\n"
-            "Tez-tez so'raladigan savollar:\n"
-            "— Bugunga joy bormi? [javob]\n"
-            "— [Xizmat] narxi qancha? [javob]\n"
-            "— Karta bilan to'lasa bo'ladimi? [javob]"
+        "about": "go'zallik saloni: soch, tirnoq, yuz va massaj xizmatlari.",
+        "services_question": (
+            "🧾 **Xizmatlar va narxlar**\n\n"
+            "Masalan: «soch olish — 80 000, manikyur — 60 000»."
         ),
     },
     "klinika": {
         "title": "🏥 Klinika / tibbiyot",
-        "text": (
-            "Nomi: [biznes nomi]\n"
-            "Manzil: [shahar, tuman, ko'cha, uy]\n"
-            "Ish vaqti: [kunlar va soatlar]\n"
-            "Qabullar: [qaysi shifokorlar, qaysi kunlari]\n"
-            "Narxlar: [konsultatsiya, asosiy tekshiruvlar]\n"
-            "Yozilish: [telefon yoki @username]\n"
-            "To'lov: [naqd, karta]\n\n"
-            "Tez-tez so'raladigan savollar:\n"
-            "— Qabulga qanday yozilaman? [javob]\n"
-            "— Tahlil natijasi qachon chiqadi? [javob]\n"
-            "— Navbatda kutish kerakmi? [javob]"
+        "about": "klinika: shifokorlar qabuli, tekshiruvlar va tahlillar.",
+        "services_question": (
+            "🧾 **Qabullar va narxlar**\n\n"
+            "Masalan: «terapevt — 100 000, UTT — 150 000»."
         ),
     },
     "dokon": {
         "title": "🛍 Onlayn do'kon",
-        "text": (
-            "Nomi: [biznes nomi]\n"
-            "Manzil yoki yetkazish hududi: [shahar, tuman]\n"
-            "Ish vaqti: [kunlar va soatlar]\n"
-            "Mahsulotlar: [kategoriyalar, asosiy tovarlar, narxlar]\n"
-            "Yetkazib berish: [muddat, narx, bepul yetkazish chegarasi]\n"
-            "Buyurtma berish: [telefon, @username yoki sayt]\n"
-            "To'lov: [naqd, karta, Click/Payme]\n"
-            "Qaytarish: [shartlar]\n\n"
-            "Tez-tez so'raladigan savollar:\n"
-            "— Buyurtmani qanday beraman? [javob]\n"
-            "— Yetkazib berish qancha vaqt oladi? [javob]\n"
-            "— Tovarni almashtirsa bo'ladimi? [javob]"
+        "about": "onlayn do'kon: mahsulotlar, yetkazib berish va to'lov.",
+        "services_question": (
+            "🧾 **Mahsulotlar va narxlar**\n\n"
+            "Masalan: «ko'ylak — 180 000, jinsi — 260 000»."
         ),
     },
     "xizmat": {
         "title": "🔧 Xizmat ko'rsatish",
-        "text": (
-            "Nomi: [biznes nomi]\n"
-            "Xizmatlar: [nima bilan shug'ullanasiz]\n"
-            "Narxlar: [asosiy ishlar va taxminiy narxlar]\n"
-            "Ish vaqti: [kunlar va soatlar]\n"
-            "Hudud: [qayerga borasiz]\n"
-            "Chaqirish: [telefon yoki @username]\n"
-            "Kafolat: [muddat va shartlar]\n\n"
-            "Tez-tez so'raladigan savollar:\n"
-            "— Uyga kelib ishlaysizmi? [javob]\n"
-            "— Qancha turadi? [javob]\n"
-            "— Qancha vaqtda bajariladi? [javob]"
+        "about": "uyga borib xizmat ko'rsatish: ta'mirlash, o'rnatish, tozalash.",
+        "services_question": (
+            "🧾 **Ishlar va narxlar**\n\n"
+            "Masalan: «konditsioner o'rnatish — 300 000, tozalash — 200 000»."
         ),
     },
     "oquv": {
         "title": "🎓 O'quv markazi",
-        "text": (
-            "Nomi: [biznes nomi]\n"
-            "Manzil: [shahar, tuman, ko'cha, uy]\n"
-            "Kurslar: [nomlari, davomiyligi, narxi]\n"
-            "Jadval: [kunlar va vaqtlar]\n"
-            "Yozilish: [telefon yoki @username]\n"
-            "Sinov darsi: [bor-yo'qligi, sharti]\n"
-            "To'lov: [naqd, karta, bo'lib to'lash]\n\n"
-            "Tez-tez so'raladigan savollar:\n"
-            "— Kurs qancha turadi? [javob]\n"
-            "— Guruh qachon boshlanadi? [javob]\n"
-            "— Sinov darsiga yozilsa bo'ladimi? [javob]"
+        "about": "o'quv markazi: kurslar, guruhlar va sinov darslari.",
+        "services_question": (
+            "🧾 **Kurslar va narxlar**\n\n"
+            "Masalan: «IELTS — 600 000/oy, ingliz tili — 450 000/oy»."
         ),
     },
 }

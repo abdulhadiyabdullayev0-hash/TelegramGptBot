@@ -11,7 +11,7 @@ TEMPLATES = {
         "about": "restoran yoki kafe: menyu, stol bron qilish, yetkazib berish.",
         "services_question": (
             "🧾 **Taomlar va narxlar**\n\n"
-            "Asosiy pozitsiyalarni yozing: «osh — 45 000, lag'mon — 40 000»."
+            "Masalan: «osh — 45 000, lag'mon — 40 000»."
         ),
     },
     "salon": {

@@ -1915,6 +1915,104 @@ def creation_total(type_key):
     return 2 if info.get("skip_description") else 3
 
 
+WIZARD_FIELDS = ("address", "contact", "hours", "services")
+
+WIZARD_PROMPTS = {
+    "address": "📍 **Manzil** — mijozlar sizni qayerda topadi?",
+    "contact": "📞 **Aloqa** — telefon yoki @username?",
+    "hours": "🕐 **Ish vaqti** — qaysi kunlari, nechida ishlaysiz?",
+}
+
+WIZARD_CHOICES = {
+    "online": "Onlayn (manzilsiz)",
+    "hours9": "har kuni 9:00–19:00",
+}
+
+
+def wizard_keyboard(field):
+    keyboard = types.InlineKeyboardMarkup()
+    if field == "address":
+        keyboard.add(types.InlineKeyboardButton(
+            "🌐 Onlayn", callback_data="wo:online"
+        ))
+    elif field == "hours":
+        keyboard.add(types.InlineKeyboardButton(
+            "🕐 Har kuni 9:00–19:00", callback_data="wo:hours9"
+        ))
+    keyboard.add(types.InlineKeyboardButton(
+        "⏭ Keyinroq", callback_data=f"wo:skip:{field}"
+    ))
+    return keyboard
+
+
+def ask_wizard_field(chat_id, state, field, first=False):
+    state["step"] = f"wizard_{field}"
+    head = ""
+    if first:
+        head = (
+            f"📝 **2/{creation_total(state.get('bot_type'))}"
+            " · Biznesingiz haqida**\n\n"
+            "4 ta qisqa savol — keyin bot tayyor bo'ladi. "
+            "Matn yozish shart emas.\n\n"
+        )
+    if field == "services":
+        question = state.get("services_question") or (
+            "🧾 **Xizmatlar va narxlar** — nimalar taklif qilasiz?"
+        )
+    else:
+        question = WIZARD_PROMPTS[field]
+    main_bot.send_message(
+        chat_id, head + question, reply_markup=wizard_keyboard(field)
+    )
+
+
+def compose_knowledge(state):
+    """Ustad javoblaridan bilim bazasi matnini tuzadi."""
+    item = TEMPLATES.get(state.get("template_key")) or {}
+    lines = [f"Nomi: {state.get('bot_name') or 'Mening botim'}"]
+    if item.get("about"):
+        lines.append(f"Faoliyat: {item['about']}")
+    if state.get("address"):
+        lines.append(f"Manzil: {state['address']}")
+    if state.get("hours"):
+        lines.append(f"Ish vaqti: {state['hours']}")
+    if state.get("contact"):
+        lines.append(f"Aloqa: {state['contact']}")
+    if state.get("services"):
+        lines.append(f"Xizmatlar va narxlar: {state['services']}")
+    return "\n".join(lines)
+
+
+def finish_wizard(chat_id, state):
+    text = compose_knowledge(state)
+    state["description"] = text
+    state["step"] = "description_confirm"
+    keyboard = types.InlineKeyboardMarkup()
+    keyboard.add(types.InlineKeyboardButton(
+        "✅ Boshlash", callback_data="desc_ok"
+    ))
+    keyboard.add(types.InlineKeyboardButton(
+        "✏️ Tahrirlash", callback_data="desc_edit"
+    ))
+    main_bot.send_message(
+        chat_id,
+        "📄 **Bilim bazasi tayyor**\n\n" + md_escape(text) + "\n\n"
+        "Shu ma'lumot asosida bot mijozlarga javob beradi. "
+        "To'g'rilash uchun «✏️ Tahrirlash».",
+        reply_markup=keyboard
+    )
+
+
+def wizard_advance(chat_id, state, field, value):
+    if value:
+        state[field] = value.strip()[:300]
+    index = WIZARD_FIELDS.index(field)
+    if index + 1 < len(WIZARD_FIELDS):
+        ask_wizard_field(chat_id, state, WIZARD_FIELDS[index + 1])
+    else:
+        finish_wizard(chat_id, state)
+
+
 def begin_creation(chat_id, user_id):
     allowed, reason = can_create_bot(user_id)
     if not allowed:
@@ -2993,24 +3091,26 @@ def choose_template(call):
     item = TEMPLATES.get(key)
     if not item:
         return
-    template_text = item["text"][:3000]
-    state["description"] = template_text
-    state["step"] = "description_confirm"
-    keyboard = types.InlineKeyboardMarkup()
-    keyboard.add(types.InlineKeyboardButton(
-        "✅ Shunday qoldirish", callback_data="desc_ok"
-    ))
-    keyboard.add(types.InlineKeyboardButton(
-        "✏️ Tahrirlash", callback_data="desc_edit"
-    ))
-    main_bot.send_message(
-        chat_id,
-        "📄 **Tayyor matn**\n\n" + md_escape(template_text) + "\n\n"
-        "Kvadrat qavs ichidagi joylarni o'zingiznikiga almashtiring — "
-        "bot ularni o'zidan to'qib chiqarmaydi. Tahrirlash uchun pastdagi "
-        "«✏️ Tahrirlash» tugmasini bosing.",
-        reply_markup=keyboard
-    )
+    state["template_key"] = key
+    state["services_question"] = item.get("services_question")
+    ask_wizard_field(chat_id, state, "address", first=True)
+
+
+@main_bot.callback_query_handler(
+    func=lambda call: call.data.startswith("wo:")
+)
+def wizard_choice(call):
+    main_bot.answer_callback_query(call.id)
+    state = user_states.get(call.from_user.id)
+    if not state or not str(state.get("step", "")).startswith("wizard_"):
+        return
+    field = state["step"][len("wizard_"):]
+    choice = call.data[len("wo:"):]
+    if choice.startswith("skip:"):
+        value = ""
+    else:
+        value = WIZARD_CHOICES.get(choice, "")
+    wizard_advance(call.message.chat.id, state, field, value)
 
 
 @main_bot.callback_query_handler(
@@ -3027,9 +3127,8 @@ def confirm_description(call):
         state["step"] = "description_edit"
         main_bot.send_message(
             chat_id,
-            "Yaxshi. Matnni tayyor holda yuboring — kvadrat qavs "
-            "ichidagi joylarni o'zingiznikiga almashtirib. "
-            "Yuborgan matningiz shu shablon o'rniga qo'yiladi.\n\n"
+            "Yaxshi. Bilim bazasini to'liq matn sifatida yuboring — "
+            "yuborgan matningiz hozirgi ma'lumot o'rniga qo'yiladi.\n\n"
             "Bekor qilish uchun /cancel."
         )
         return
@@ -3132,10 +3231,14 @@ def process_message(message):
             message,
             f"📝 **2/{creation_total(state.get('bot_type'))}"
             " · Biznesingiz haqida**\n\n"
-            "Kategoriyani tanlang — tayyor matn beraman. Uni o'zingizga "
-            "moslab tahrirlaysiz, noldan yozish shart emas.\n\n"
+            "Kategoriyani tanlang — 4 ta qisqa savol beraman, "
+            "bilim bazasini o'zim tuzaman.\n\n"
             "Yoki hoziroq o'z tavsifingizni yozib yuboring.",
             reply_markup=template_keyboard()
+        )
+    elif step.startswith("wizard_"):
+        wizard_advance(
+            message.chat.id, state, step[len("wizard_"):], value
         )
     elif step in ("template", "description", "description_confirm"):
         state["description"] = value[:3000]

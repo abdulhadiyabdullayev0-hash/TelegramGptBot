@@ -251,18 +251,19 @@ def send_create_link(chat_id, user_id, reply_message=None, retry=False):
     keyboard.add(types.InlineKeyboardButton(
         "🤖 Botni yaratish", url=create_url
     ))
+    total = creation_total(state.get("bot_type"))
     if retry:
         text = (
-            "Yangi havola tayyor — username yangi, band bo'lmaydi.\n"
-            "Pastdagi tugmani bosing."
+            "🔗 **Yangi havola tayyor**\n\n"
+            "Username yangi — band bo'lmaydi. Pastdagi tugmani bosing."
         )
     else:
         text = (
-            "4/4. Pastdagi tugmani bosing — Telegram bot uchun username "
-            "va nomni taklif qiladi, siz tasdiqlaysiz.\n\n"
+            f"🔗 **{total}/{total} · Havola**\n\n"
+            "Pastdagi tugmani bosing — Telegram bot uchun username va nomni "
+            "taklif qiladi, siz tasdiqlaysiz.\n\n"
             "Token qo'lda ko'chirish shart emas: tasdiqdan keyin bot "
-            "avtomatik qo'shiladi.\n"
-            "Bekor qilish uchun /cancel yuboring."
+            "avtomatik qo'shiladi."
         )
     state["step"] = "managed_bot_wait"
     if reply_message is not None:
@@ -1050,7 +1051,7 @@ def plan_status_text(owner_id):
         until_text = info["until"].strftime("%d.%m.%Y")
     else:
         until_text = "—"
-    state = "faol" if info["active"] else "tugagan"
+    state = "🟢 Faol" if info["active"] else "⏸️ To'xtatilgan"
     if info["messages"]:
         messages_text = (
             f"{info['msg_count']}/{info['messages']} "
@@ -1827,40 +1828,55 @@ def set_default_logo(token):
 def setup_menu_commands():
     try:
         main_bot.set_my_commands([
-            types.BotCommand("start", "Tizimni ishga tushirish"),
-            types.BotCommand("newbot", "Yangi AI-bot yaratish"),
-            types.BotCommand("mybots", "Mening botlarim"),
-            types.BotCommand("buyurtmalar", "So'nggi buyurtmalar"),
-            types.BotCommand("savollar", "Javobsiz savollar"),
-            types.BotCommand("tarif", "Tarif va limitlar"),
-            types.BotCommand("tolov", "Narxlar va to'lov"),
-            types.BotCommand("cancel", "Jarayonni bekor qilish"),
+            types.BotCommand("start", "Bosh menyu"),
+            types.BotCommand("newbot", "Bot yaratish"),
+            types.BotCommand("mybots", "Botlarim"),
+            types.BotCommand("tarif", "Tarif va to'lov"),
             types.BotCommand("help", "Yordam"),
         ])
     except Exception as error:
         print("Menyu o'rnatishda xatolik:", error)
 
 
+MENU_CALLBACK = "menu:main"
+
+
+def screen_keyboard(back_callback=None):
+    """Ichki ekranlar uchun pastki qator: orqaga + bosh menyu."""
+    keyboard = types.InlineKeyboardMarkup()
+    row = []
+    if back_callback:
+        row.append(types.InlineKeyboardButton(
+            "⬅️ Orqaga", callback_data=back_callback
+        ))
+    row.append(types.InlineKeyboardButton(
+        "🏠 Bosh menyu", callback_data=MENU_CALLBACK
+    ))
+    keyboard.row(*row)
+    return keyboard
+
+
 def main_keyboard():
     keyboard = types.InlineKeyboardMarkup()
     keyboard.add(types.InlineKeyboardButton(
-        "🚀 Botimni yaratish — bepul sinov", callback_data="create_bot"
+        "🚀 Bot yaratish — bepul sinov", callback_data="create_bot"
     ))
-    keyboard.add(types.InlineKeyboardButton(
-        "📊 Boshqaruv paneli",
-        web_app=types.WebAppInfo(url=f"{WEBAPP_BASE}/app")
-    ))
-    keyboard.add(types.InlineKeyboardButton(
-        "📋 Mening botlarim", callback_data="my_bots"
-    ))
-    keyboard.add(types.InlineKeyboardButton(
-        "🛒 Buyurtmalar", callback_data="show_leads"
-    ))
-    keyboard.add(types.InlineKeyboardButton(
-        "❓ Javobsiz savollar", callback_data="show_questions"
-    ))
+    keyboard.row(
+        types.InlineKeyboardButton("📋 Botlarim", callback_data="my_bots"),
+        types.InlineKeyboardButton(
+            "📊 Panel",
+            web_app=types.WebAppInfo(url=f"{WEBAPP_BASE}/app")
+        ),
+    )
+    keyboard.row(
+        types.InlineKeyboardButton("🛒 Buyurtmalar", callback_data="show_leads"),
+        types.InlineKeyboardButton("❓ Savollar", callback_data="show_questions"),
+    )
     keyboard.add(types.InlineKeyboardButton(
         "💳 Tarif va to'lov", callback_data="show_tarif"
+    ))
+    keyboard.add(types.InlineKeyboardButton(
+        "ℹ️ Yordam", callback_data="show_help"
     ))
     return keyboard
 
@@ -1893,13 +1909,19 @@ TYPE_HINTS = {
 }
 
 
+def creation_total(type_key):
+    """Yaratish qadamlarining umumiy soni — turga qarab."""
+    info = get_type(type_key or DEFAULT_TYPE)
+    return 2 if info.get("skip_description") else 3
+
+
 def begin_creation(chat_id, user_id):
     allowed, reason = can_create_bot(user_id)
     if not allowed:
         main_bot.send_message(chat_id, reason)
         return
     user_states[user_id] = {"step": "type", "owner_id": user_id}
-    lines = ["🚀 **1/4 · Biznesingiz turi**", ""]
+    lines = ["🚀 **Biznesingiz turi**", ""]
     for key, item in BOT_TYPES.items():
         hint = TYPE_HINTS.get(key)
         lines.append(item["title"] + (f" — {hint}" if hint else ""))
@@ -1912,12 +1934,15 @@ def begin_creation(chat_id, user_id):
 def bots_keyboard(user_id):
     keyboard = types.InlineKeyboardMarkup()
     for client in get_user_clients(user_id):
-        icon = "▶️" if client[3] else "⏸"
+        icon = "▶️" if client[3] else "⏸️"
         keyboard.add(types.InlineKeyboardButton(
             f"{icon} {client[1]}", callback_data=f"bm:{client[0]}"
         ))
     keyboard.add(types.InlineKeyboardButton(
         "➕ Yangi bot", callback_data="create_bot"
+    ))
+    keyboard.row(types.InlineKeyboardButton(
+        "🏠 Bosh menyu", callback_data=MENU_CALLBACK
     ))
     return keyboard
 
@@ -1943,7 +1968,7 @@ def show_my_bots(chat_id, user_id):
 
 def bot_card_text(client):
     type_title = get_type(client[7] or DEFAULT_TYPE)["title"]
-    status = "Faol ✅" if client[8] else "To'xtatilgan ⏸"
+    status = "🟢 Faol" if client[8] else "⏸️ To'xtatilgan"
     messages, leads, unresolved = get_client_day_stats(
         client[0], today_tashkent()
     )
@@ -1969,7 +1994,7 @@ def bot_card_keyboard(client):
     keyboard = types.InlineKeyboardMarkup()
     if client[8]:
         keyboard.add(types.InlineKeyboardButton(
-            "⏸ To'xtatish", callback_data=f"bm_off:{client_id}"
+            "⏸️ To'xtatish", callback_data=f"bm_off:{client_id}"
         ))
     else:
         keyboard.add(types.InlineKeyboardButton(
@@ -1982,7 +2007,7 @@ def bot_card_keyboard(client):
         "📚 Bilim bazasi", callback_data=f"bm_kb:{client_id}"
     ))
     keyboard.add(types.InlineKeyboardButton(
-        "🗑 O'chirish", callback_data=f"bm_del:{client_id}"
+        "🗑️ O'chirish", callback_data=f"bm_del:{client_id}"
     ))
     keyboard.add(types.InlineKeyboardButton(
         "⬅️ Orqaga", callback_data="my_bots"
@@ -2012,56 +2037,89 @@ def show_bot_card(chat_id, user_id, client_id, message_id=None):
 # 6. ASOSIY ALTRON BOTI
 # ==========================================
 
+def main_menu_text(user_id):
+    """Bosh menyu matni: yangi mijozga sotuv, mavjudga xulosa."""
+    clients = get_user_clients(user_id)
+    if not clients:
+        return (
+            "✨ **ALTron AI** — biznesingiz uchun aqlli yordamchi.\n\n"
+            "Telegramda o'z botingizni 5 daqiqada yaratasiz:\n"
+            "• 💬 **AI yordamchi** — mijozlar savollariga kechayu kunduz javob beradi\n"
+            "• 🧾 **Shaxsiy hisobchi** — kirim/chiqim daftari va hisobot\n\n"
+            "Bir marta sozlaysiz — u tinimsiz ishlaydi.\n\n"
+            "🎁 Birinchi **7 kun bepul**. Karta so'ramaydi."
+        )
+    info = plan_info(user_id)
+    active = sum(1 for client in clients if client[3])
+    text = (
+        "✨ **ALTron AI**\n\n"
+        f"🤖 Botlaringiz: {len(clients)} ta ({active} ta faol)\n"
+        f"🛒 Buyurtmalar: {count_leads(user_id)} ta\n"
+        f"❓ Javobsiz savollar: {count_open_questions(user_id)} ta\n"
+        f"💳 Tarif: {info['title']}"
+    )
+    if info["is_trial"] and info["until"]:
+        text += f" · {info['until'].strftime('%d.%m')} gacha"
+    if not info["active"]:
+        text += "\n\n⚠️ Tarif muddati tugagan — yangilash: /tarif"
+    text += "\n\nNima qilamiz?"
+    return text
+
+
 @main_bot.message_handler(commands=["start"])
 def start(message):
     owner_id = message.from_user.id
     user_states.pop(owner_id, None)
-    clients = get_user_clients(owner_id)
-    if clients:
-        info = plan_info(owner_id)
-        active = sum(1 for client in clients if client[3])
-        text = (
-            "✨ **ALTron AI**\n\n"
-            f"🤖 Botlaringiz: {len(clients)} ta ({active} ta faol)\n"
-            f"🛒 Buyurtmalar: {count_leads(owner_id)} ta\n"
-            f"❓ Javobsiz savollar: {count_open_questions(owner_id)} ta\n"
-            f"💳 Tarif: {info['title']}"
-        )
-        if info["is_trial"] and info["until"]:
-            text += f" · {info['until'].strftime('%d.%m')} gacha"
-        if not info["active"]:
-            text += "\n\n⚠️ Tarif muddati tugagan — yangilash: /tarif"
-        text += "\n\nNima qilamiz?"
-        main_bot.send_message(
-            message.chat.id, text, reply_markup=main_keyboard()
-        )
-        return
     main_bot.send_message(
         message.chat.id,
-        "✨ **ALTron AI** — biznesingiz uchun aqlli yordamchi.\n\n"
-        "Telegramda o'z botingizni 5 daqiqada yaratasiz:\n"
-        "• 💬 **AI yordamchi** — mijozlar savollariga kechayu kunduz javob beradi\n"
-        "• 🧾 **Shaxsiy hisobchi** — kirim/chiqim daftari va hisobot\n\n"
-        "Bir marta sozlaysiz — u tinimsiz ishlaydi.\n\n"
-        "🎁 Birinchi **7 kun bepul**. Karta so'ramaydi.",
+        main_menu_text(owner_id),
         reply_markup=main_keyboard()
     )
+
+
+@main_bot.callback_query_handler(func=lambda call: call.data == MENU_CALLBACK)
+def show_main_menu(call):
+    main_bot.answer_callback_query(call.id)
+    text = main_menu_text(call.from_user.id)
+    try:
+        main_bot.edit_message_text(
+            text,
+            call.message.chat.id,
+            call.message.message_id,
+            reply_markup=main_keyboard()
+        )
+    except Exception as error:
+        if "not modified" in str(error).lower():
+            return
+        print("Bosh menyuni ko'rsatishda xatolik:", error)
+        main_bot.send_message(
+            call.message.chat.id, text, reply_markup=main_keyboard()
+        )
+
+
+@main_bot.callback_query_handler(func=lambda call: call.data == "show_help")
+def show_help(call):
+    main_bot.answer_callback_query(call.id)
+    main_bot.send_message(
+        call.message.chat.id, HELP_TEXT, reply_markup=main_keyboard()
+    )
+
+
+HELP_TEXT = (
+    "ℹ️ **Yordam**\n\n"
+    "🚀 **Bot yaratish** — 3 qadam, 5 daqiqa. Birinchi 7 kun bepul.\n"
+    "📋 **Botlarim** — nomini o'zgartirish, to'xtatish, bilim bazasi.\n"
+    "🛒 **Buyurtmalar** — mijozlar yuborgan buyurtmalar.\n"
+    "❓ **Savollar** — bot javob bera olmagan savollar.\n"
+    "💳 **Tarif** — narxlar va to'lov.\n\n"
+    "Buyruqlar: /newbot · /mybots · /tarif · /cancel"
+)
 
 
 @main_bot.message_handler(commands=["help"])
 def help_command(message):
     main_bot.send_message(
-        message.chat.id,
-        "Buyruqlar:\n\n"
-        "/start - Tizimni ishga tushirish\n"
-        "/newbot - Yangi AI-bot yaratish\n"
-        "/mybots - Mening botlarim\n"
-        "/buyurtmalar - So'nggi buyurtmalar\n"
-        "/savollar - Javobsiz savollar\n"
-        "/tarif - Tarif va limitlar\n"
-        "/tolov - Tariflar narxi va to'lov\n"
-        "/cancel - Jarayonni bekor qilish",
-        reply_markup=main_keyboard()
+        message.chat.id, HELP_TEXT, reply_markup=main_keyboard()
     )
 
 
@@ -2109,7 +2167,11 @@ def leads_text(owner_id):
 
 @main_bot.message_handler(commands=["buyurtmalar"])
 def leads_command(message):
-    main_bot.send_message(message.chat.id, leads_text(message.from_user.id))
+    main_bot.send_message(
+        message.chat.id,
+        leads_text(message.from_user.id),
+        reply_markup=screen_keyboard()
+    )
 
 
 def questions_panel(owner_id):
@@ -2121,7 +2183,7 @@ def questions_panel(owner_id):
             "Hozircha yo'q. Bot javob bera olmagan savollarni shu yerda "
             "yig'adi — siz bir marta javob bersangiz, bot keyingi safar "
             "o'zi javob beradi.",
-            None
+            screen_keyboard()
         )
     lines = [f"❓ **Javobsiz savollar** — {total} ta\n"]
     keyboard = types.InlineKeyboardMarkup()
@@ -2138,6 +2200,9 @@ def questions_panel(owner_id):
         ))
     if total > len(rows):
         lines.append(f"Ko'rsatilgan: oxirgi {len(rows)} ta.")
+    keyboard.row(types.InlineKeyboardButton(
+        "🏠 Bosh menyu", callback_data=MENU_CALLBACK
+    ))
     return "\n\n".join(lines), keyboard
 
 
@@ -2290,21 +2355,12 @@ def request_payment(chat_id, user_id):
 
 @main_bot.message_handler(commands=["tarif", "status"])
 def tarif_command(message):
-    main_bot.send_message(
-        message.chat.id,
-        plan_status_text(message.from_user.id) + "\n\n"
-        "Tariflar haqida: /tolov"
-    )
+    tariff_screen(message.chat.id, message.from_user.id)
 
 
 @main_bot.message_handler(commands=["tolov"])
 def tolov_command(message):
-    main_bot.send_message(
-        message.chat.id,
-        PRICES_TEXT
-        + "\n\nTo'lovni boshlash uchun shu chatga "
-        "«To'lov qilmoqchiman» deb yozing."
-    )
+    tariff_screen(message.chat.id, message.from_user.id)
 
 
 @main_bot.message_handler(
@@ -2496,14 +2552,14 @@ def show_leads(call):
             leads_text(call.from_user.id),
             call.message.chat.id,
             call.message.message_id,
-            reply_markup=main_keyboard()
+            reply_markup=screen_keyboard()
         )
     except Exception as error:
         print("Buyurtmalarni ko'rsatishda xatolik:", error)
         main_bot.send_message(
             call.message.chat.id,
             leads_text(call.from_user.id),
-            reply_markup=main_keyboard()
+            reply_markup=screen_keyboard()
         )
 
 
@@ -2671,10 +2727,10 @@ def bot_delete_ask(call):
     main_bot.answer_callback_query(call.id)
     keyboard = types.InlineKeyboardMarkup()
     keyboard.add(types.InlineKeyboardButton(
-        "Ha, o'chirish", callback_data=f"bm_delok:{client_id}"
+        "✅ Ha, o'chirish", callback_data=f"bm_delok:{client_id}"
     ))
     keyboard.add(types.InlineKeyboardButton(
-        "Yo'q, qoldirish", callback_data=f"bm:{client_id}"
+        "⬅️ Yo'q, qoldirish", callback_data=f"bm:{client_id}"
     ))
     main_bot.edit_message_text(
         f"🗑 **{md_escape(client[2])}** botini o'chirasizmi?\n\n"
@@ -2743,19 +2799,34 @@ def admin_cleanup(message):
     print("Admin tozaladi:", removed)
 
 
-@main_bot.callback_query_handler(func=lambda call: call.data == "show_tarif")
-def show_tarif(call):
-    main_bot.answer_callback_query(call.id)
+def tariff_screen(chat_id, user_id, message_id=None):
+    """Yagona tarif ekrani: narxlar + holat + to'lov tugmasi."""
+    text = PRICES_TEXT + "\n\n— — —\n" + plan_status_text(user_id)
     keyboard = types.InlineKeyboardMarkup()
     keyboard.add(types.InlineKeyboardButton(
         "💳 To'lov qilish", callback_data="pay_start"
     ))
-    main_bot.send_message(
-        call.message.chat.id,
-        PRICES_TEXT
-        + "\n\n— — —\n"
-        + plan_status_text(call.from_user.id),
-        reply_markup=keyboard
+    keyboard.row(types.InlineKeyboardButton(
+        "🏠 Bosh menyu", callback_data=MENU_CALLBACK
+    ))
+    if message_id:
+        try:
+            main_bot.edit_message_text(
+                text, chat_id, message_id, reply_markup=keyboard
+            )
+            return
+        except Exception as error:
+            if "not modified" in str(error).lower():
+                return
+            print("Tarifni yangilashda xatolik:", error)
+    main_bot.send_message(chat_id, text, reply_markup=keyboard)
+
+
+@main_bot.callback_query_handler(func=lambda call: call.data == "show_tarif")
+def show_tarif(call):
+    main_bot.answer_callback_query(call.id)
+    tariff_screen(
+        call.message.chat.id, call.from_user.id, call.message.message_id
     )
 
 
@@ -2889,10 +2960,11 @@ def choose_type(call):
         return
     state["bot_type"] = type_key
     state["step"] = "name"
+    total = creation_total(type_key)
     main_bot.send_message(
         call.message.chat.id,
         f"✅ Tanlandi: {BOT_TYPES[type_key]['title']}\n\n"
-        "✏️ **2/4 · Bot nomi**\n\n"
+        f"✏️ **1/{total} · Bot nomi**\n\n"
         "Mijozlar ko'radigan nomni yozing — qisqa va esda qoladigan "
         "bo'lsin. Masalan: «Bellissimo», «Baraka Market»."
     )
@@ -2912,7 +2984,11 @@ def choose_template(call):
     if key == "empty":
         state["step"] = "description"
         type_info = get_type(state.get("bot_type"))
-        main_bot.send_message(chat_id, "3/4. " + type_info["ask"])
+        total = creation_total(state.get("bot_type"))
+        main_bot.send_message(
+            chat_id,
+            f"📝 **2/{total} · Biznesingiz haqida**\n\n" + type_info["ask"]
+        )
         return
     item = TEMPLATES.get(key)
     if not item:
@@ -3054,7 +3130,8 @@ def process_message(message):
         state["step"] = "template"
         main_bot.reply_to(
             message,
-            "📝 **3/4 · Biznesingiz haqida**\n\n"
+            f"📝 **2/{creation_total(state.get('bot_type'))}"
+            " · Biznesingiz haqida**\n\n"
             "Kategoriyani tanlang — tayyor matn beraman. Uni o'zingizga "
             "moslab tahrirlaysiz, noldan yozish shart emas.\n\n"
             "Yoki hoziroq o'z tavsifingizni yozib yuboring.",
@@ -3316,6 +3393,21 @@ def send_first_hello(token, client_id, user_id, bot_name, type_key):
         print("Birinchi salomlashuv yuborilmadi:", client_id, error)
 
 
+def bot_username(client_id, token=None):
+    """Yangi botning @username'i — «Botni ochish» havolasi uchun."""
+    try:
+        with bots_lock:
+            bot = bot_instances.get(client_id)
+        if bot is None and token:
+            bot = telebot.TeleBot(token)
+        if bot is None:
+            return None
+        return bot.get_me().username
+    except Exception as error:
+        print("Username olinmadi:", client_id, error)
+        return None
+
+
 def finish_creation(user_id):
     state = user_states.get(user_id)
     if not state:
@@ -3346,17 +3438,37 @@ def finish_creation(user_id):
 
         remove_create_button(user_id, state.get("create_message_id"))
         user_states.pop(user_id, None)
-        type_title = get_type(state.get("bot_type"))["title"]
+        type_info = get_type(state.get("bot_type"))
+        type_title = type_info["title"]
+        username = bot_username(client_id, state.get("token"))
+        if type_info.get("skip_description"):
+            hint = (
+                "Botga o'ting va «50 000 taksi» deb yozib sinab ko'ring."
+            )
+        else:
+            hint = (
+                "Botga o'ting — u sizni o'zi salomlaydi, so'ng savolingizni "
+                "yozib sinab ko'ring."
+            )
+        keyboard = types.InlineKeyboardMarkup()
+        if username:
+            keyboard.add(types.InlineKeyboardButton(
+                "🤖 Botni ochish", url=f"https://t.me/{username}"
+            ))
+        keyboard.row(
+            types.InlineKeyboardButton("📋 Botlarim", callback_data="my_bots"),
+            types.InlineKeyboardButton(
+                "🏠 Bosh menyu", callback_data=MENU_CALLBACK
+            ),
+        )
         main_bot.send_message(
             user_id,
             "🎉 **Botingiz tayyor!**\n\n"
             f"Nom: {md_escape(client[2])}\n"
             f"Turi: {type_title}\n\n"
-            "Logotip, salomlashuv va buyurtma bildirishnomalari "
-            "avtomatik sozlandi — qo'shimcha hech narsa qilish shart emas.\n\n"
-            "Botingizga o'ting — u sizni o'zi salomlaydi, so'ng "
-            "savolingizni yozib sinab ko'ring.\n"
-            "Botlaringiz: /mybots"
+            "Logotip va salomlashuv avtomatik sozlandi — "
+            "qo'shimcha sozlash shart emas.\n\n" + hint,
+            reply_markup=keyboard
         )
     except sqlite3.IntegrityError:
         user_states.pop(user_id, None)

@@ -3666,8 +3666,43 @@ def finish_creation(user_id):
 # 10. LANDING SAHIFASI (HTTP)
 # ==========================================
 
+LANDING_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "landing"
+)
+
+LANDING_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".txt": "text/plain; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".ico": "image/x-icon",
+    ".woff2": "font/woff2",
+}
+
+
+def landing_asset(path):
+    """landing/ papkasidan fayl qaytaradi: (yo'l, tur) yoki (None, None).
+
+    Papka tashqarisiga chiqish (../) bloklanadi.
+    """
+    root = os.path.abspath(LANDING_DIR)
+    target = os.path.abspath(os.path.join(root, path.lstrip("/")))
+    if not target.startswith(root + os.sep) or not os.path.isfile(target):
+        return None, None
+    ctype = LANDING_TYPES.get(os.path.splitext(target)[1].lower())
+    if not ctype:
+        return None, None
+    return target, ctype
+
+
 LANDING_PATHS = [
-    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docs", "index.html"),
+    os.path.join(LANDING_DIR, "index.html"),
     os.path.join(os.getcwd(), "docs", "index.html"),
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "landing.html"),
 ]
@@ -4162,6 +4197,21 @@ def start_landing_server():
                     "application/xml; charset=utf-8", cache="public, max-age=86400"
                 )
                 return
+            if path.startswith("/_next/") or path.lower().endswith(
+                tuple(LANDING_TYPES)
+            ):
+                target, ctype = landing_asset(path)
+                if target:
+                    if path.startswith("/_next/static/"):
+                        cache = "public, max-age=31536000, immutable"
+                    else:
+                        cache = "public, max-age=3600"
+                    try:
+                        with open(target, "rb") as handle:
+                            self._send(handle.read(), ctype, cache=cache)
+                    except OSError:
+                        self._send("Topilmadi", status=404)
+                    return
             if path.startswith("/api/"):
                 query = parse_qs(parsed.query)
                 init_data = (query.get("init_data") or [""])[0]
